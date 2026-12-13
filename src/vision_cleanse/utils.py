@@ -104,7 +104,16 @@ def parse_data_yaml(path: str | Path) -> dict:
     return {"names": names, "nc": nc, "split_paths": split_paths, "path": path_base}
 
 
-def detect_layout(root: str | Path) -> dict:
+def _is_within(path: Path, root_resolved: Path) -> bool:
+    """True when ``path`` (symlinks resolved) is ``root`` or below it."""
+    try:
+        Path(path).resolve().relative_to(root_resolved)
+    except (OSError, ValueError):
+        return False
+    return True
+
+
+def detect_layout(root: str | Path, allow_external_splits: bool = False) -> dict:
     """Detect classic vs YOLO dataset layout.
 
     Classic: ``root/<split>/[<class>/]<image>`` with ``.txt`` labels
@@ -117,12 +126,34 @@ def detect_layout(root: str | Path) -> dict:
     paths resolve against it first and fall back to the ``data.yaml``
     directory, so Ultralytics-style files keep working.
 
+    A ``data.yaml`` ships with the dataset, so it is untrusted input:
+    split paths (absolute, ``../`` or via a symlinked directory) that
+    resolve outside ``root`` are refused by default and recorded in
+    ``warnings`` / ``skipped_external_splits``. Pass
+    ``allow_external_splits=True`` only when the user explicitly
+    trusts the dataset to point elsewhere.
+
     Returns ``{"mode", "image_dirs", "label_dirs", "names",
-    "data_yaml"}``. In classic mode the dir maps are empty.
+    "data_yaml", "warnings", "skipped_external_splits"}``. In
+    classic mode the dir maps are empty.
     """
     import os
 
     root = Path(root)
+    root_resolved = root.resolve()
+    warnings: list[str] = []
+    skipped_external: list[dict] = []
+
+    def _accept(split: str, cand: Path) -> bool:
+        if allow_external_splits or _is_within(cand, root_resolved):
+            return True
+        skipped_external.append({"split": split, "path": str(cand)})
+        warnings.append(
+            f"split {split!r} points outside the dataset root "
+            f"({cand}); skipped. Pass --allow-external-splits to scan it."
+        )
+        return False
+
     names: list[str] | None = None
     data_yaml: str | None = None
     split_paths: dict[str, Path] = {}
@@ -148,30 +179,40 @@ def detect_layout(root: str | Path) -> dict:
                 candidates.append(yaml_path.parent / p)
             for cand in candidates:
                 cand = Path(os.path.normpath(cand))
-                if cand.is_dir():
+                if cand.is_dir() and _accept(split, cand):
                     split_paths[split] = cand
                     break
     images_dir = root / "images"
     if not split_paths and not images_dir.is_dir():
         return {"mode": "classic", "image_dirs": {}, "label_dirs": {},
-                "names": None, "data_yaml": data_yaml}
+                "names": None, "data_yaml": data_yaml,
+                "warnings": warnings,
+                "skipped_external_splits": skipped_external}
     image_dirs = dict(split_paths)
     if images_dir.is_dir():
         for sub in sorted(images_dir.iterdir()):
-            if sub.is_dir() and sub.name not in image_dirs:
+            if sub.is_dir() and sub.name not in image_dirs and _accept(sub.name, sub):
                 image_dirs[sub.name] = sub
     label_dirs: dict[str, Path | None] = {}
     for split, idir in image_dirs.items():
         cand = None
         if idir.parent.name == "images":
             cand = idir.parent.parent / "labels" / split
-        if cand is not None and cand.is_dir():
+        if cand is not None and cand.is_dir() and _accept(split, cand):
             label_dirs[split] = cand
         else:
             root_labels = root / "labels" / split
-            label_dirs[split] = root_labels if root_labels.is_dir() else None
+            label_dirs[split] = (
+                root_labels
+                if root_labels.is_dir()
+                and root_labels != cand
+                and _accept(split, root_labels)
+                else None
+            )
     return {"mode": "yolo", "image_dirs": image_dirs, "label_dirs": label_dirs,
-            "names": names, "data_yaml": data_yaml}
+            "names": names, "data_yaml": data_yaml,
+            "warnings": warnings,
+            "skipped_external_splits": skipped_external}
 
 
 def _rel_or_str(path: Path, root: Path) -> str:
@@ -224,18 +265,36 @@ def _classes_from_label(label_path: Path | None, names: list[str] | None) -> tup
     return classes, display
 
 
-def discover(root: str | Path, splits: list[str]) -> tuple[list[dict], list[str], dict]:
+def discover(
+    root: str | Path,
+    splits: list[str],
+    allow_external_splits: bool = False,
+) -> tuple[list[dict], list[str], dict]:
     """Discover images under ``root`` in either supported layout.
 
     Returns ``(records, missing_splits, layout)``. Each record has
     ``path``, ``split``, ``label`` (display string), ``classes``
     (tuple used for conflict comparison), ``label_path`` (``Path``
-    or ``None``) and ``rel``.
+    or ``None``) and ``rel``. Unless ``allow_external_splits`` is
+    set, split directories and individual files (e.g. symlinks)
+    resolving outside ``root`` are skipped with a layout warning,
+    so an untrusted ``data.yaml`` cannot pull outside files into
+    the scan -- or, in apply mode, into quarantine.
     """
     root = Path(root)
-    layout = detect_layout(root)
+    root_resolved = root.resolve()
+    layout = detect_layout(root, allow_external_splits=allow_external_splits)
     records: list[dict] = []
     missing: list[str] = []
+
+    def _inside(path: Path) -> bool:
+        if allow_external_splits or _is_within(path, root_resolved):
+            return True
+        layout["warnings"].append(
+            f"file outside the dataset root skipped: {path}. "
+            "Pass --allow-external-splits to include it."
+        )
+        return False
     if layout["mode"] == "yolo":
         for split in splits:
             idir = layout["image_dirs"].get(split)
@@ -243,7 +302,8 @@ def discover(root: str | Path, splits: list[str]) -> tuple[list[dict], list[str]
                 missing.append(split)
                 continue
             for path in sorted(idir.rglob("*")):
-                if path.is_file() and path.suffix.lower() in IMAGE_EXTENSIONS:
+                if path.is_file() and path.suffix.lower() in IMAGE_EXTENSIONS \
+                        and _inside(path):
                     label_path = _yolo_label_for(path, split, layout)
                     classes, display = _classes_from_label(label_path, layout["names"])
                     records.append(
@@ -259,11 +319,12 @@ def discover(root: str | Path, splits: list[str]) -> tuple[list[dict], list[str]
         return records, missing, layout
     for split in splits:
         split_dir = root / split
-        if not split_dir.is_dir():
+        if not split_dir.is_dir() or not _inside(split_dir):
             missing.append(split)
             continue
         for path in sorted(split_dir.rglob("*")):
-            if path.is_file() and path.suffix.lower() in IMAGE_EXTENSIONS:
+            if path.is_file() and path.suffix.lower() in IMAGE_EXTENSIONS \
+                    and _inside(path):
                 if path.parent == split_dir:
                     label = ""
                 else:
@@ -293,6 +354,7 @@ def move_to_quarantine(
     quarantine_dir: str | Path,
     move_yolo_label: bool = True,
     label_path: str | Path | None = None,
+    allow_external: bool = False,
 ) -> dict:
     """Move one image (plus its YOLO .txt label, if any) to quarantine.
 
@@ -301,9 +363,30 @@ def move_to_quarantine(
     In YOLO layout the label lives in the labels tree, so it is
     mirrored under its own relative path (``labels/<split>/...``),
     not next to the quarantined image. Returns a manifest entry dict.
+
+    Defense in depth: unless ``allow_external`` is set, an image or
+    label resolving (symlinks followed) outside ``root`` is refused
+    with ``ValueError`` before anything moves, even if discovery
+    was bypassed.
     """
     root, quarantine_dir = Path(root), Path(quarantine_dir)
     image_path = Path(image_path)
+    if not allow_external:
+        root_resolved = root.resolve()
+        if not _is_within(image_path, root_resolved):
+            raise ValueError(
+                f"refusing to quarantine file outside the dataset root: "
+                f"{image_path} (root: {root}). "
+                "Pass allow_external=True / --allow-external-splits to allow it."
+            )
+        if move_yolo_label:
+            label_src = Path(label_path) if label_path else yolo_label_path(image_path)
+            if label_src.is_file() and not _is_within(label_src, root_resolved):
+                raise ValueError(
+                    f"refusing to quarantine label outside the dataset root: "
+                    f"{label_src} (root: {root}). "
+                    "Pass allow_external=True / --allow-external-splits to allow it."
+                )
     try:
         rel = image_path.relative_to(root)
     except ValueError:
