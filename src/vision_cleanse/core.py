@@ -10,6 +10,9 @@ Safety contract (read this before using ``apply`` mode):
   and written to ``conflict_report.csv`` for human review.
 * Split priority protects evaluation data: ``test > val > train``.
   A duplicate found in test and train is kept in test.
+* ``data.yaml`` is untrusted input: split paths resolving outside
+  the dataset root are skipped with a warning unless the caller
+  explicitly passes ``allow_external_splits=True``.
 * Within one split, the keeper is deterministic: highest
   resolution, then largest file, then lexicographically smallest
   path. Re-running gives the same result.
@@ -107,6 +110,7 @@ def clean(
     min_size: int = 32,
     yolo: bool | None = None,
     charts_dir: str | Path | None = None,
+    allow_external_splits: bool = False,
 ) -> dict:
     """Run the MVP pipeline over ``root`` and return a report dict.
 
@@ -147,9 +151,17 @@ def clean(
         charts.py) and listed in ``report["charts"]``. Requires the
         ``charts`` extra (weasyprint + pdftoppm); otherwise a
         ``ChartsUnavailableError`` is raised.
+    allow_external_splits: by default, ``data.yaml`` split paths
+        (absolute, ``../`` or symlinked) resolving outside ``root``
+        are skipped and reported in ``report["warnings"]`` -- the
+        file ships with the dataset, so it is untrusted. Set True
+        only for a trusted dataset that deliberately lives outside
+        ``root`` (Ultralytics ``path:`` style).
     """
     root = Path(root)
-    records, missing, layout = utils.discover(root, list(splits))
+    records, missing, layout = utils.discover(
+        root, list(splits), allow_external_splits=allow_external_splits
+    )
 
     # --- Feature extraction (rings 1 + 2) ---
     unreadable: list[str] = []
@@ -203,7 +215,12 @@ def clean(
             "mode": layout["mode"],
             "data_yaml": layout["data_yaml"],
             "names": layout["names"],
+            "image_dirs": {
+                split: str(d) for split, d in layout["image_dirs"].items()
+            },
+            "skipped_external_splits": layout.get("skipped_external_splits", []),
         },
+        "warnings": list(layout.get("warnings", [])),
         "clean": health["clean"],
         "health": health,
         "splits_scanned": scanned_splits,
@@ -262,7 +279,8 @@ def clean(
         manifest = []
         for r in removals:
             entry = utils.move_to_quarantine(
-                r["path"], root, qdir, label_path=r.get("label_path")
+                r["path"], root, qdir, label_path=r.get("label_path"),
+                allow_external=allow_external_splits,
             )
             entry.update({"reason": r["reason"], "kept_path": r["kept_path"]})
             manifest.append(entry)

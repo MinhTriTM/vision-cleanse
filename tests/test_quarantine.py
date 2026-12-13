@@ -60,7 +60,12 @@ if __name__ == "__main__":
 
 
 class TestOutsideRootQuarantine(unittest.TestCase):
-    """Outside-root fallback must never overwrite (0.2.3)."""
+    """Outside-root fallback must never overwrite (0.2.3).
+
+    Since the external-split guard, moving outside-root files is
+    opt-in (``allow_external=True``); the collision-safe fallback
+    still applies on that explicit path.
+    """
 
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
@@ -77,7 +82,8 @@ class TestOutsideRootQuarantine(unittest.TestCase):
             p.mkdir(parents=True, exist_ok=True)
             (p / "img.jpg").write_bytes(b"DATA-" + side.encode())
             entries.append(move_to_quarantine(
-                p / "img.jpg", self.tmp / "root", qdir))
+                p / "img.jpg", self.tmp / "root", qdir,
+                allow_external=True))
         dests = [e["quarantined_to"] for e in entries]
         self.assertEqual(len(set(dests)), 2)
         contents = sorted(Path(d).read_bytes() for d in dests)

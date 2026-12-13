@@ -34,6 +34,9 @@ def build_parser() -> argparse.ArgumentParser:
                    help="Exact-match hash (default md5)")
     p.add_argument("--apply", action="store_true",
                    help="Actually move files to quarantine (default is dry-run: report only)")
+    p.add_argument("--allow-external-splits", action="store_true",
+                   help="Allow data.yaml split paths outside the dataset root "
+                        "(default: skipped with a warning -- data.yaml is untrusted)")
     p.add_argument("--quarantine-dir", default=None,
                    help="Quarantine directory (default: <root>_quarantine)")
     p.add_argument("--report-dir", default="vision_cleanse_report",
@@ -86,6 +89,7 @@ def main(argv: list[str] | None = None) -> int:
             min_size=args.min_size,
             yolo=True if args.yolo else None,
             charts_dir=charts_dir,
+            allow_external_splits=args.allow_external_splits,
         )
     except Exception as exc:
         from .charts import ChartsUnavailableError
@@ -97,6 +101,8 @@ def main(argv: list[str] | None = None) -> int:
     print(f"[{t('mode_apply' if args.apply else 'mode_dry', lang)}]")
     print(t("scanned", lang, n=report["images_found"])
           + f" (splits: {', '.join(report['splits_scanned']) or 'none'})")
+    for warning in report.get("warnings", []):
+        print(f"Warning: {warning}", file=sys.stderr)
     if report["splits_missing"]:
         print(t("missing_splits", lang, s=", ".join(report["splits_missing"])))
     if report["images_unreadable"]:
