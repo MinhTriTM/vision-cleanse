@@ -6,8 +6,11 @@
   Không có cách viết giao diện GPUI bằng Python, nên Rust sở hữu mọi pixel.
 - **Backend/worker: Python** — app tự spawn
   `python3 -u -m vision_cleanse.worker` và nói chuyện bằng
-  JSON-RPC 2.0 NDJSON trên stdin/stdout (`ping`, `version`, `scan`,
-  kèm thông báo `progress`). Xem `src/vision_cleanse/worker.py`.
+  JSON-RPC 2.0 NDJSON trên stdin/stdout (`ping` heartbeat,
+  `version`, `scan`, `cancel`, `shutdown`, kèm thông báo
+  `progress`). Scan chạy trên thread riêng nên hủy/heartbeat vẫn
+  đáp ứng khi đang quét; đóng app gửi `shutdown` để worker thoát
+  sạch, không để process mồ côi. Xem `src/vision_cleanse/worker.py`.
 
 ## Build & chạy
 
@@ -32,8 +35,9 @@ pip install vision-cleanse   # hoặc: pip install -e ..  (từ desktop/)
 
 | Biến | Mặc định | Ý nghĩa |
 | --- | --- | --- |
-| `VISION_CLEANSE_PYTHON` | `python3` | Lệnh Python dùng để spawn worker (ví dụ đường dẫn tới venv: `/path/.venv/bin/python`). |
-| `VISION_CLEANSE_DATASET` | `./dataset` | Thư mục dataset mà nút **Quét thử (dry-run)** sẽ quét. |
+| `VISION_CLEANSE_PYTHON` | `python3` | Lệnh Python dùng để spawn worker (ví dụ đường dẫn tới venv: `/path/.venv/bin/python`; Windows thường là `python`). |
+| `VISION_CLEANSE_DATASET` | từ file cài đặt, mặc định `./dataset` | Thư mục dataset ban đầu; sửa trực tiếp trong app bằng cách bấm ô đường dẫn, gõ, Enter. |
+| `VISION_CLEANSE_CONFIG` | `~/.config/visioncleanse/settings.json` (Windows: `%APPDATA%\visioncleanse\settings.json`) | File lưu cài đặt: dataset, ngưỡng pHash/dHash, hash MD5/SHA-256, ngôn ngữ vi/en/zh. |
 
 Ví dụ:
 
@@ -43,9 +47,15 @@ VISION_CLEANSE_PYTHON=/data/.venv/bin/python \
 cargo run
 ```
 
-Quét thử luôn là **dry-run** (`apply: false`): worker chỉ phân tích và
-trả tóm tắt `images_found` / `to_quarantine` / `clean`, không di
-chuyển file nào.
+Quét thử luôn là **dry-run** (`apply: false`): không di chuyển file
+nào. Kết quả hiện ở thẻ số liệu và các bảng Nhóm trùng lặp / Xung
+đột nhãn / Sức khỏe / Quarantine (dòng thật từ report, tối đa
+50 dòng/mục). Đang quét có nút **Hủy quét**; nút quét bị xám khi
+đường dẫn dataset không tồn tại hoặc thiếu split train/val/test.
+Heartbeat ping mỗi ~5 giây; worker không trả lời >15 giây sẽ báo
+treo bằng tiếng Việt kèm cách xử lý.
+
+Checklist demo/nộp bài đầy đủ: `docs/submission-checklist.md`.
 
 ## Thư viện hệ thống
 
@@ -90,5 +100,6 @@ Chạy cần driver GPU có Vulkan (hoặc llvmpipe) và phiên Wayland/X11.
 ```
 desktop/
 ├── Cargo.toml      # gpui =0.3.0, gpui_platform =0.3.0 (font-kit, wayland, x11, runtime_shaders)
-└── src/main.rs     # cửa sổ, sidebar 8 mục, spawn + đọc worker qua channel
+└── src/main.rs     # cửa sổ, sidebar 8 mục, nhập dataset, cài đặt lưu file,
+                   # bảng kết quả, heartbeat/cancel, dọn worker khi đóng
 ```

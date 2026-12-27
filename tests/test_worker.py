@@ -4,13 +4,17 @@ import io
 import json
 import shutil
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from helpers import gradient, noise
 
 from vision_cleanse import __version__
-from vision_cleanse.worker import handle_request, serve
+from vision_cleanse.core import ScanCancelled
+from vision_cleanse.worker import WorkerState, handle_request, serve
 
 
 def _rpc(method, params=None, request_id=1):
@@ -119,6 +123,87 @@ class TestWorkerServe(unittest.TestCase):
         ])
         self.assertEqual(len(messages), 1)
         self.assertEqual([m["id"] for m in messages[0]], [1, 2])
+
+    def test_cancel_and_shutdown_without_scan(self):
+        state = WorkerState()
+        response = handle_request(_rpc("cancel"), state=state)
+        self.assertFalse(response["result"]["cancelled"])
+        response = handle_request(_rpc("shutdown"), state=state)
+        self.assertTrue(response["result"]["shutdown"])
+        self.assertTrue(state.shutdown_requested)
+
+    def test_ping_reports_busy_state(self):
+        state = WorkerState()
+        self.assertFalse(
+            handle_request(_rpc("ping"), state=state)["result"]["busy"])
+        self.assertTrue(state.begin_scan(7))
+        result = handle_request(_rpc("ping"), state=state)["result"]
+        self.assertTrue(result["busy"])
+        self.assertEqual(result["current_scan_id"], 7)
+        # Second scan slot claim fails while busy.
+        self.assertFalse(state.begin_scan(8))
+        state.end_scan(7)
+        self.assertFalse(state.busy)
+
+    def test_scan_cancelled_error_code(self):
+        state = WorkerState()
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch("vision_cleanse.worker.clean",
+                            side_effect=ScanCancelled("x")):
+                response = handle_request(
+                    _rpc("scan", {"root": tmp}, request_id=5), state=state)
+        self.assertEqual(response["error"]["code"], -32001)
+        self.assertTrue(response["error"]["data"]["cancelled"])
+        self.assertFalse(state.busy)  # slot released after cancel
+
+    def test_scan_busy_rejected(self):
+        state = WorkerState()
+        self.assertTrue(state.begin_scan(1))
+        with tempfile.TemporaryDirectory() as tmp:
+            response = handle_request(
+                _rpc("scan", {"root": tmp}, request_id=2), state=state)
+        self.assertEqual(response["error"]["code"], -32002)
+        state.end_scan(1)
+
+    def test_serve_shutdown_stops_and_ping_during_scan(self):
+        # Slow fake clean(): ping + cancel must be answered while the
+        # scan thread is still running, then shutdown ends serve().
+        started = threading.Event()
+
+        def slow_clean(cancel_check=None, **kwargs):
+            started.set()
+            for _ in range(500):
+                if cancel_check and cancel_check():
+                    raise ScanCancelled("cancelled in test")
+                time.sleep(0.01)
+            return {"images_found": 0, "to_quarantine": 0}
+
+        class Pipe(io.StringIO):
+            pass
+
+        stdin = Pipe()
+        stdout = io.StringIO()
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch("vision_cleanse.worker.clean", slow_clean):
+            lines = [
+                json.dumps(_rpc("scan", {"root": tmp}, request_id=10)),
+                json.dumps(_rpc("ping", request_id=11)),
+                json.dumps(_rpc("cancel", request_id=12)),
+                json.dumps(_rpc("shutdown", request_id=13)),
+            ]
+            stdin.write("\n".join(lines) + "\n")
+            stdin.seek(0)
+            # serve reads via a reader thread; StringIO iteration is
+            # fine here because all lines are already buffered.
+            code = serve(stdin, stdout)
+        self.assertEqual(code, 0)
+        messages = [json.loads(line)
+                    for line in stdout.getvalue().splitlines()]
+        by_id = {m["id"]: m for m in messages if "id" in m}
+        self.assertTrue(by_id[11]["result"]["pong"])       # heartbeat
+        self.assertTrue(by_id[12]["result"]["cancelled"])  # cancel hit
+        self.assertEqual(by_id[10]["error"]["code"], -32001)
+        self.assertTrue(by_id[13]["result"]["shutdown"])
 
     def test_entry_point_declared(self):
         pyproject = (Path(__file__).parent.parent / "pyproject.toml").read_text(

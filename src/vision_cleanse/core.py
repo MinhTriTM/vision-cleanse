@@ -20,6 +20,7 @@ Safety contract (read this before using ``apply`` mode):
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 
 from . import utils
@@ -27,6 +28,17 @@ from .extractors import dhash, file_hash, image_size, is_blank, phash
 from .health import run_health_checks
 from .i18n import normalize_lang
 from .matchers import group_duplicates
+
+class ScanCancelled(Exception):
+    """Raised when ``cancel_check`` reports cancellation mid-scan.
+
+    Raised only at safe checkpoints: between files during feature
+    extraction, before grouping, and before each quarantine move.
+    Files already moved in apply mode stay moved (manifest of the
+    completed moves is *not* written, so apply-mode cancellation is
+    best-effort — the GUI only cancels dry-run scans by default).
+    """
+
 
 # Lower rank = higher priority (kept first).
 SPLIT_PRIORITY = {"test": 0, "val": 1, "validation": 1, "train": 2, "training": 2}
@@ -111,6 +123,7 @@ def clean(
     yolo: bool | None = None,
     charts_dir: str | Path | None = None,
     allow_external_splits: bool = False,
+    cancel_check: Callable[[], bool] | None = None,
 ) -> dict:
     """Run the MVP pipeline over ``root`` and return a report dict.
 
@@ -157,7 +170,15 @@ def clean(
         file ships with the dataset, so it is untrusted. Set True
         only for a trusted dataset that deliberately lives outside
         ``root`` (Ultralytics ``path:`` style).
+    cancel_check: optional callable polled at safe checkpoints;
+        when it returns True, :class:`ScanCancelled` is raised and
+        no report is returned. Used by the desktop worker so the
+        GUI's Cancel button stops a long dry-run scan promptly.
     """
+    def _check_cancelled() -> None:
+        if cancel_check is not None and cancel_check():
+            raise ScanCancelled("scan cancelled by caller")
+
     root = Path(root)
     records, missing, layout = utils.discover(
         root, list(splits), allow_external_splits=allow_external_splits
@@ -166,6 +187,7 @@ def clean(
     # --- Feature extraction (rings 1 + 2) ---
     unreadable: list[str] = []
     for rec in records:
+        _check_cancelled()
         p = Path(rec["path"])
         try:
             # Compute into locals first: on failure nothing is
@@ -183,6 +205,7 @@ def clean(
                     "width": w, "height": h, "size": size, "blank": blank})
 
     usable = [r for r in records if "md5" in r]
+    _check_cancelled()
     groups = group_duplicates(usable, phash_threshold, dhash_threshold, near_mode)
     # group_duplicates indexes into ``usable``; resolve against it.
     resolved = [resolve_group(i, g, usable) for i, g in enumerate(groups)]
@@ -278,6 +301,7 @@ def clean(
         qdir = Path(quarantine_dir) if quarantine_dir else Path(str(root) + "_quarantine")
         manifest = []
         for r in removals:
+            _check_cancelled()
             entry = utils.move_to_quarantine(
                 r["path"], root, qdir, label_path=r.get("label_path"),
                 allow_external=allow_external_splits,

@@ -18,6 +18,19 @@ Requests::
     {"jsonrpc": "2.0", "id": 2, "method": "version"}
     {"jsonrpc": "2.0", "id": 3, "method": "scan",
      "params": {"root": "/data/set", "apply": false}}
+    {"jsonrpc": "2.0", "id": 4, "method": "cancel"}
+    {"jsonrpc": "2.0", "id": 5, "method": "shutdown"}
+
+``serve()`` runs each ``scan`` on a worker thread so ``ping``
+(heartbeat), ``cancel`` and ``shutdown`` stay responsive while a
+long scan runs. ``ping`` reports ``busy``/``current_scan_id`` so
+the GUI can tell a slow scan from a hung worker. ``cancel`` sets a
+cooperative flag polled by ``core.clean`` at safe checkpoints; the
+cancelled scan answers with error ``-32001`` and
+``data.cancelled=true``. A second concurrent ``scan`` is rejected
+with ``-32002`` (busy). ``shutdown`` cancels any running scan,
+answers, then ``serve()`` returns 0; EOF on stdin does the same
+without an answer.
 
 Responses follow JSON-RPC 2.0: ``result`` on success, ``error``
 with a standard code on failure (-32700 parse, -32600 invalid
@@ -47,16 +60,18 @@ The ``result`` of ``scan`` is the full report dict from
 from __future__ import annotations
 
 import json
+import queue
 import sys
+import threading
 import traceback
 from pathlib import Path
 from typing import Any, Callable, TextIO
 
 from . import __version__
-from .core import clean
+from .core import ScanCancelled, clean
 from .i18n import SUPPORTED
 
-METHODS = ("ping", "version", "scan")
+METHODS = ("ping", "version", "scan", "cancel", "shutdown")
 
 # JSON-RPC 2.0 reserved error codes.
 PARSE_ERROR = -32700
@@ -64,6 +79,49 @@ INVALID_REQUEST = -32600
 METHOD_NOT_FOUND = -32601
 INVALID_PARAMS = -32602
 INTERNAL_ERROR = -32603
+# Server-error range (-32000..-32099) for worker-specific states.
+SCAN_CANCELLED = -32001
+WORKER_BUSY = -32002
+
+
+class WorkerState:
+    """Shared mutable state between the serve loop and scan thread."""
+
+    def __init__(self) -> None:
+        self.lock = threading.Lock()
+        self.cancel_event = threading.Event()
+        self.current_scan_id: Any = None
+        self.shutdown_requested = False
+
+    @property
+    def busy(self) -> bool:
+        with self.lock:
+            return self.current_scan_id is not None
+
+    def begin_scan(self, request_id: Any) -> bool:
+        """Claim the single scan slot; False when already busy."""
+        with self.lock:
+            if self.current_scan_id is not None:
+                # Idempotent for the same id: serve() pre-claims the
+                # slot before spawning the scan thread so a cancel
+                # arriving immediately still lands on this scan.
+                return self.current_scan_id == request_id
+            self.current_scan_id = request_id
+            self.cancel_event.clear()
+            return True
+
+    def end_scan(self, request_id: Any) -> None:
+        with self.lock:
+            if self.current_scan_id == request_id:
+                self.current_scan_id = None
+
+    def request_cancel(self) -> Any:
+        """Set the cooperative cancel flag; return the scan id hit."""
+        with self.lock:
+            scan_id = self.current_scan_id
+        if scan_id is not None:
+            self.cancel_event.set()
+        return scan_id
 
 
 class RpcError(Exception):
@@ -180,26 +238,53 @@ def _scan_kwargs(params: Any) -> dict:
 # --- request dispatch ---------------------------------------------------
 
 def _dispatch(method: str, params: Any,
-              notify: Callable[[str, dict], None], request_id: Any) -> Any:
+              notify: Callable[[str, dict], None], request_id: Any,
+              state: WorkerState) -> Any:
     if method == "ping":
-        return {"pong": True, "status": "ok"}
+        with state.lock:
+            current = state.current_scan_id
+        return {"pong": True, "status": "ok", "busy": current is not None,
+                "current_scan_id": current}
     if method == "version":
         return {
             "version": __version__,
             "protocol": "jsonrpc-2.0-ndjson",
             "methods": list(METHODS),
         }
+    if method == "cancel":
+        scan_id = state.request_cancel()
+        return {"cancelled": scan_id is not None, "scan_id": scan_id}
+    if method == "shutdown":
+        scan_id = state.request_cancel()
+        state.shutdown_requested = True
+        return {"shutdown": True, "cancelled_scan_id": scan_id}
     if method == "scan":
-        kwargs = _scan_kwargs(params if params is not None else {})
+        try:
+            kwargs = _scan_kwargs(params if params is not None else {})
+        except Exception:
+            state.end_scan(request_id)  # release serve()'s pre-claim
+            raise
+        if not state.begin_scan(request_id):
+            raise RpcError(
+                WORKER_BUSY,
+                "worker is busy with another scan; cancel it first",
+                data={"busy": True})
         notify("progress", {"id": request_id, "method": "scan",
                             "stage": "started", "root": kwargs["root"],
                             "dry_run": kwargs["dry_run"]})
         try:
-            report = clean(**kwargs)
+            report = clean(cancel_check=state.cancel_event.is_set, **kwargs)
+        except ScanCancelled:
+            notify("progress", {"id": request_id, "method": "scan",
+                                "stage": "cancelled"})
+            raise RpcError(SCAN_CANCELLED, "scan cancelled",
+                           data={"cancelled": True}) from None
         except Exception:
             notify("progress", {"id": request_id, "method": "scan",
                                 "stage": "failed"})
             raise
+        finally:
+            state.end_scan(request_id)
         notify("progress", {"id": request_id, "method": "scan",
                             "stage": "finished",
                             "images_found": report.get("images_found"),
@@ -216,14 +301,20 @@ def _error_response(request_id: Any, error: RpcError) -> dict:
 
 
 def handle_request(request: Any,
-                   notify: Callable[[str, dict], None] | None = None) -> dict | None:
+                   notify: Callable[[str, dict], None] | None = None,
+                   state: WorkerState | None = None) -> dict | None:
     """Handle one decoded JSON-RPC request; return the response or None.
 
     ``notify(method, params)`` is called for progress notifications.
     Notifications (requests without ``id``) return ``None``.
+    ``state`` is shared with the serve loop so cancel/shutdown can
+    reach a scan running on another thread; a fresh state is used
+    for one-shot calls (tests, embedding).
     """
     if notify is None:
         notify = lambda method, params: None  # noqa: E731
+    if state is None:
+        state = WorkerState()
     if not isinstance(request, dict) or request.get("jsonrpc") != "2.0" \
             or not isinstance(request.get("method"), str):
         return _error_response(
@@ -234,7 +325,7 @@ def handle_request(request: Any,
     request_id = request.get("id")
     try:
         result = _dispatch(request["method"], request.get("params"),
-                           notify, request_id)
+                           notify, request_id, state)
     except RpcError as exc:
         return None if is_notification else _error_response(request_id, exc)
     except Exception as exc:  # noqa: BLE001 - report, never crash the worker
@@ -256,33 +347,91 @@ def _send(stream: TextIO, payload: Any) -> None:
 
 
 def serve(stdin: TextIO, stdout: TextIO) -> int:
-    """Serve NDJSON JSON-RPC requests until EOF. Returns exit code 0."""
-    def notify(method: str, params: dict) -> None:
-        _send(stdout, {"jsonrpc": "2.0", "method": method, "params": params})
+    """Serve NDJSON JSON-RPC requests until shutdown or EOF.
 
-    for line in stdin:
+    Scans run on a daemon worker thread so ping/cancel/shutdown
+    stay responsive during a long scan; every other method is
+    answered inline. All stdout writes are serialized with a lock
+    so progress notifications can never interleave mid-line with
+    a response. Returns exit code 0 on clean shutdown/EOF.
+    """
+    state = WorkerState()
+    send_lock = threading.Lock()
+    scan_threads: list[threading.Thread] = []
+
+    def send(payload: Any) -> None:
+        with send_lock:
+            _send(stdout, payload)
+
+    def notify(method: str, params: dict) -> None:
+        send({"jsonrpc": "2.0", "method": method, "params": params})
+
+    def run_scan(request: dict) -> None:
+        response = handle_request(request, notify, state)
+        if response is not None:
+            send(response)
+
+    # Reader thread: stdin iteration blocks, and the main loop must
+    # stay free to answer cancel/shutdown while a scan runs.
+    lines: queue.Queue[str | None] = queue.Queue()
+
+    def reader() -> None:
+        try:
+            for line in stdin:
+                lines.put(line)
+        except (OSError, ValueError):
+            pass
+        lines.put(None)  # EOF sentinel
+
+    threading.Thread(target=reader, daemon=True,
+                     name="vision-cleanse-stdin").start()
+
+    while not state.shutdown_requested:
+        line = lines.get()
+        if line is None:  # EOF: GUI closed the pipe.
+            break
         line = line.strip()
         if not line:
             continue
         try:
             request = json.loads(line)
         except json.JSONDecodeError as exc:
-            _send(stdout, _error_response(
+            send(_error_response(
                 None, RpcError(PARSE_ERROR, f"parse error: {exc}")))
             continue
-        if isinstance(request, list):  # JSON-RPC batch
+        if isinstance(request, list):  # JSON-RPC batch (inline)
             if not request:
-                _send(stdout, _error_response(
+                send(_error_response(
                     None, RpcError(INVALID_REQUEST, "empty batch")))
                 continue
-            responses = [r for r in (handle_request(item, notify)
+            responses = [r for r in (handle_request(item, notify, state)
                                      for item in request) if r is not None]
             if responses:
-                _send(stdout, responses)
+                send(responses)
             continue
-        response = handle_request(request, notify)
+        if isinstance(request, dict) and request.get("method") == "scan" \
+                and "id" in request:
+            if not state.begin_scan(request["id"]):
+                send(_error_response(request["id"], RpcError(
+                    WORKER_BUSY,
+                    "worker is busy with another scan; cancel it first",
+                    data={"busy": True})))
+                continue
+            thread = threading.Thread(
+                target=run_scan, args=(request,), daemon=True,
+                name="vision-cleanse-scan")
+            scan_threads.append(thread)
+            thread.start()
+            continue
+        response = handle_request(request, notify, state)
         if response is not None:
-            _send(stdout, response)
+            send(response)
+
+    # Clean shutdown: cancel any running scan and wait briefly for
+    # it to unwind at its next checkpoint instead of dying mid-move.
+    state.request_cancel()
+    for thread in scan_threads:
+        thread.join(timeout=10)
     return 0
 
 
