@@ -21,6 +21,7 @@ import {
   HeartPulse,
   Home,
   Image as ImageIcon,
+  Loader2,
   LogOut,
   Menu,
   Moon,
@@ -83,6 +84,22 @@ const DATASET_SUBTABS: { id: Exclude<TabId, "scan">; label: string; icon: typeof
   { id: "health", label: "Sức khỏe ảnh", icon: HeartPulse },
   { id: "charts", label: "Biểu đồ", icon: ImageIcon },
 ];
+
+interface BackgroundJob {
+  id: string;
+  name: string;
+  mode: "preview" | "apply";
+  status: "running" | "done" | "error";
+  startedAt: string;
+  finishedAt?: string;
+  images?: number;
+  duplicateGroups?: number;
+  reportPath?: string;
+  reportDir?: string;
+  report?: CleanReport;
+  charts?: string[];
+  error?: string;
+}
 
 function StatCard({
   label,
@@ -213,9 +230,17 @@ export default function App() {
   const [report, setReport] = useState<CleanReport | null>(null);
   const [reportDir, setReportDir] = useState<string | null>(null);
   const [charts, setCharts] = useState<string[]>([]);
-  const [isScanning, setIsScanning] = useState(false);
+  const [bgJobs, setBgJobs] = useState<BackgroundJob[]>([]);
+  const [bgPanelOpen, setBgPanelOpen] = useState(false);
+  const [bgPanelMinimized, setBgPanelMinimized] = useState(false);
   const [scanError, setScanError] = useState("");
   const [toast, setToast] = useState<{ msg: string; kind: "ok" | "err" } | null>(null);
+
+  const runningJobs = useMemo(
+    () => bgJobs.filter((j) => j.status === "running"),
+    [bgJobs],
+  );
+  const isScanning = runningJobs.length > 0;
 
   // Duplicate review filters
   const [dupMethod, setDupMethod] = useState<"all" | "exact" | "near">("all");
@@ -278,37 +303,101 @@ export default function App() {
     return all.filter((f) => f.severity === healthSeverity);
   }, [report, healthSeverity]);
 
+  const openJobResult = (job: BackgroundJob) => {
+    if (job.report && job.reportDir) {
+      setReport(job.report);
+      setReportDir(job.reportDir);
+      setCharts(job.charts ?? []);
+      setDupPage(1);
+      if (job.report.manifest) setManifestPath(job.report.manifest);
+      setSection("dataset");
+      setDatasetView("analysis");
+      setTab("stats");
+      return;
+    }
+    if (job.reportPath) {
+      setReportPathInput(job.reportPath);
+      setLoadModalOpen(true);
+    }
+  };
+
   const executeScan = async (payload: ScanRequest) => {
-    setIsScanning(true);
+    const jobId = `job-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const jobName = payload.root.split(/[\\/]/).pop() || payload.root;
+    const newJob: BackgroundJob = {
+      id: jobId,
+      name: jobName,
+      mode: payload.apply ? "apply" : "preview",
+      status: "running",
+      startedAt: new Date().toLocaleTimeString("vi-VN"),
+    };
+
     setScanError("");
+    setBgJobs((prev) => [newJob, ...prev.slice(0, 19)]);
+    setBgPanelOpen(true);
+    setBgPanelMinimized(false);
+    showToast(`Đã bắt đầu chạy ngầm: ${jobName}`);
+
     try {
       const res = await runScan(payload);
+      const finishedTime = new Date().toLocaleString("vi-VN");
+      const reportPath = `${res.report_dir}/report.json`;
+
       setReport(res.report);
       setReportDir(res.report_dir);
       setCharts(res.charts);
       setDupPage(1);
       if (res.report.manifest) setManifestPath(res.report.manifest);
+
+      setBgJobs((prev) =>
+        prev.map((j) =>
+          j.id === jobId
+            ? {
+                ...j,
+                status: "done",
+                finishedAt: new Date().toLocaleTimeString("vi-VN"),
+                images: res.report.images_found,
+                duplicateGroups: res.report.duplicate_groups,
+                reportPath,
+                reportDir: res.report_dir,
+                report: res.report,
+                charts: res.charts,
+              }
+            : j,
+        ),
+      );
+
       setRecentReports((prev) => [
         {
-          path: `${res.report_dir}/report.json`,
-          name: payload.root.split(/[\\/]/).pop() || payload.root,
+          path: reportPath,
+          name: jobName,
           images: res.report.images_found,
-          time: new Date().toLocaleString("vi-VN"),
+          time: finishedTime,
         },
-        ...prev.slice(0, 14),
+        ...prev.filter((r) => r.path !== reportPath).slice(0, 14),
       ]);
-      setSection("dataset");
-      setDatasetView("analysis");
-      setTab("stats");
+
       showToast(
-        payload.apply ? "Đã áp dụng Quarantine thành công!" : "Hoàn tất quét Dry-run!",
+        payload.apply
+          ? `Hoàn tất cách ly: ${jobName}`
+          : `Hoàn tất phân tích: ${jobName}`,
       );
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       setScanError(msg);
-      showToast(`Lỗi khi quét: ${msg}`, "err");
-    } finally {
-      setIsScanning(false);
+      setBgJobs((prev) =>
+        prev.map((j) =>
+          j.id === jobId
+            ? {
+                ...j,
+                status: "error",
+                finishedAt: new Date().toLocaleTimeString("vi-VN"),
+                error: msg,
+              }
+            : j,
+        ),
+      );
+      showToast(`Lỗi khi chạy ${jobName}: ${msg}`, "err");
     }
   };
 
@@ -719,35 +808,139 @@ export default function App() {
     }
 
     if (section === "yourwork") {
+      const finishedJobs = bgJobs.filter((j) => j.status !== "running");
+      const jobPaths = new Set(finishedJobs.map((j) => j.reportPath).filter(Boolean));
+      const legacyReports = recentReports.filter((r) => !jobPaths.has(r.path));
+      const hasAnyHistory = finishedJobs.length > 0 || legacyReports.length > 0;
+
       return (
-        <div className="space-y-5">
-          <h2 className="text-2xl font-bold text-slate-900 dark:text-white">Your Work</h2>
-          {recentReports.length === 0 ? (
-            emptyState("Chưa có lịch sử làm việc", "")
-          ) : (
-            <div className="space-y-3">
-              {recentReports.map((item) => (
-                <div key={`${item.path}-${item.time}`} className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
-                  <div>
-                    <p className="font-bold text-slate-800 dark:text-slate-100">{item.name}</p>
-                    <p className="text-xs text-slate-500 dark:text-slate-400">
-                      {item.images} ảnh · {item.time} · {item.path}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setReportPathInput(item.path);
-                      setLoadModalOpen(true);
-                    }}
-                    className="rounded-xl bg-orange-50 px-3.5 py-2 text-xs font-bold text-orange-700 hover:bg-orange-100 dark:bg-orange-500/15 dark:text-orange-300"
+        <div className="space-y-6">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h2 className="text-2xl font-bold text-slate-900 dark:text-white">Your Work</h2>
+            {runningJobs.length > 0 && (
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-orange-50 px-3 py-1 text-xs font-bold text-orange-700 dark:bg-orange-500/15 dark:text-orange-300">
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                {runningJobs.length} đang chạy
+              </span>
+            )}
+          </div>
+
+          {/* Active background jobs */}
+          <div className="space-y-3">
+            <h3 className="text-sm font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+              Việc đang chạy
+            </h3>
+            {runningJobs.length === 0 ? (
+              <div className="rounded-2xl border border-dashed border-slate-200 bg-white/70 px-5 py-6 text-sm text-slate-500 dark:border-slate-800 dark:bg-slate-900/50 dark:text-slate-400">
+                Không có tác vụ nào đang chạy ngầm.
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {runningJobs.map((job) => (
+                  <div
+                    key={job.id}
+                    className="rounded-2xl border border-orange-200 bg-orange-50/50 p-4 shadow-xs dark:border-orange-500/30 dark:bg-orange-500/10"
                   >
-                    Mở lại
-                  </button>
-                </div>
-              ))}
-            </div>
-          )}
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex items-center gap-3">
+                        <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-orange-600 text-white">
+                          <Loader2 className="h-4 w-4 animate-spin" />
+                        </span>
+                        <div>
+                          <p className="font-bold text-slate-900 dark:text-white">{job.name}</p>
+                          <p className="text-xs text-slate-500 dark:text-slate-400">
+                            {job.mode === "apply" ? "Áp dụng cách ly" : "Xem trước"} · Bắt đầu {job.startedAt}
+                          </p>
+                        </div>
+                      </div>
+                      <span className="rounded-full bg-orange-100 px-3 py-1 text-[11px] font-bold text-orange-700 dark:bg-orange-500/20 dark:text-orange-300">
+                        Đang chạy ngầm...
+                      </span>
+                    </div>
+                    <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-orange-100 dark:bg-orange-500/20">
+                      <div className="h-full w-2/3 animate-pulse rounded-full bg-orange-500" />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Completed jobs & loaded report files */}
+          <div className="space-y-3">
+            <h3 className="text-sm font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+              File đã chạy
+            </h3>
+            {!hasAnyHistory ? (
+              emptyState("Chưa có lịch sử làm việc", "")
+            ) : (
+              <div className="space-y-3">
+                {finishedJobs.map((job) => (
+                  <div
+                    key={job.id}
+                    className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900"
+                  >
+                    <div className="flex items-start gap-3">
+                      <span
+                        className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl ${
+                          job.status === "done"
+                            ? "bg-emerald-50 text-emerald-600 dark:bg-emerald-500/15 dark:text-emerald-400"
+                            : "bg-red-50 text-red-600 dark:bg-red-500/15 dark:text-red-400"
+                        }`}
+                      >
+                        {job.status === "done" ? (
+                          <CheckCircle2 className="h-4 w-4" />
+                        ) : (
+                          <AlertTriangle className="h-4 w-4" />
+                        )}
+                      </span>
+                      <div>
+                        <p className="font-bold text-slate-800 dark:text-slate-100">{job.name}</p>
+                        <p className="text-xs text-slate-500 dark:text-slate-400">
+                          {job.status === "done"
+                            ? `${job.images ?? 0} ảnh · ${job.duplicateGroups ?? 0} nhóm trùng · Hoàn tất ${job.finishedAt ?? ""}`
+                            : `Lỗi: ${job.error ?? "Không xác định"} · ${job.finishedAt ?? ""}`}
+                        </p>
+                      </div>
+                    </div>
+                    {job.status === "done" && (
+                      <button
+                        type="button"
+                        onClick={() => openJobResult(job)}
+                        className="rounded-xl bg-orange-50 px-3.5 py-2 text-xs font-bold text-orange-700 hover:bg-orange-100 dark:bg-orange-500/15 dark:text-orange-300"
+                      >
+                        Xem kết quả
+                      </button>
+                    )}
+                  </div>
+                ))}
+
+                {legacyReports.map((item) => (
+                  <div
+                    key={`${item.path}-${item.time}`}
+                    className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900"
+                  >
+                    <div>
+                      <p className="font-bold text-slate-800 dark:text-slate-100">{item.name}</p>
+                      <p className="text-xs text-slate-500 dark:text-slate-400">
+                        {item.images} ảnh · {item.time} · {item.path}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setReportPathInput(item.path);
+                        setLoadModalOpen(true);
+                      }}
+                      className="rounded-xl bg-orange-50 px-3.5 py-2 text-xs font-bold text-orange-700 hover:bg-orange-100 dark:bg-orange-500/15 dark:text-orange-300"
+                    >
+                      Mở lại
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
         </div>
       );
     }
@@ -1784,9 +1977,11 @@ export default function App() {
                 const itemBadge =
                   id === "dataset" && report
                     ? report.duplicate_groups
-                    : id === "saved" && savedItems.length > 0
-                      ? savedItems.length
-                      : undefined;
+                    : id === "yourwork" && runningJobs.length > 0
+                      ? runningJobs.length
+                      : id === "saved" && savedItems.length > 0
+                        ? savedItems.length
+                        : undefined;
                 return (
                   <button
                     key={id}
@@ -1894,10 +2089,105 @@ export default function App() {
           </main>
         </div>
 
+        {/* Floating bottom-right background job notification */}
+        {bgPanelOpen && bgJobs.length > 0 && (
+          <div className="fixed bottom-5 right-5 z-40 w-80 max-w-[calc(100vw-2rem)] overflow-hidden rounded-2xl border border-orange-200 bg-white shadow-xl dark:border-orange-500/30 dark:bg-slate-900">
+            <div className="flex items-center justify-between gap-2 border-b border-slate-100 bg-orange-50/80 px-3.5 py-2.5 dark:border-slate-800 dark:bg-orange-500/10">
+              <div className="flex items-center gap-2 text-xs font-bold text-slate-900 dark:text-white">
+                {runningJobs.length > 0 ? (
+                  <>
+                    <Loader2 className="h-3.5 w-3.5 animate-spin text-orange-600" />
+                    <span>Đang chạy ngầm ({runningJobs.length})</span>
+                  </>
+                ) : (
+                  <>
+                    <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
+                    <span>Tác vụ hoàn tất</span>
+                  </>
+                )}
+              </div>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => setBgPanelMinimized((v) => !v)}
+                  title={bgPanelMinimized ? "Mở rộng" : "Thu gọn"}
+                  aria-label={bgPanelMinimized ? "Mở rộng" : "Thu gọn"}
+                  className="rounded-md p-1 text-slate-500 hover:bg-white hover:text-slate-800 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+                >
+                  <ChevronDown
+                    className={`h-3.5 w-3.5 transition-transform ${bgPanelMinimized ? "rotate-180" : ""}`}
+                  />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setBgPanelOpen(false)}
+                  title="Đóng"
+                  aria-label="Đóng"
+                  className="rounded-md p-1 text-slate-500 hover:bg-white hover:text-slate-800 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+
+            {!bgPanelMinimized && (
+              <>
+                <div className="max-h-48 divide-y divide-slate-100 overflow-y-auto dark:divide-slate-800">
+                  {bgJobs.slice(0, 3).map((job) => (
+                    <div key={job.id} className="flex items-center justify-between gap-2 px-3.5 py-2.5 text-xs">
+                      <div className="min-w-0">
+                        <p className="truncate font-semibold text-slate-800 dark:text-slate-100">
+                          {job.name}
+                        </p>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                          {job.status === "running"
+                            ? "Đang xử lý..."
+                            : job.status === "done"
+                              ? `${job.images ?? 0} ảnh · Xong`
+                              : "Lỗi xử lý"}
+                        </p>
+                      </div>
+                      {job.status === "running" ? (
+                        <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-orange-600" />
+                      ) : job.status === "done" ? (
+                        <button
+                          type="button"
+                          onClick={() => openJobResult(job)}
+                          className="shrink-0 rounded-lg bg-orange-50 px-2.5 py-1 text-[11px] font-bold text-orange-700 hover:bg-orange-100 dark:bg-orange-500/15 dark:text-orange-300"
+                        >
+                          Xem
+                        </button>
+                      ) : (
+                        <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-red-500" />
+                      )}
+                    </div>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSection("yourwork");
+                    setBgPanelMinimized(true);
+                  }}
+                  className="block w-full border-t border-slate-100 bg-slate-50 px-3.5 py-2 text-center text-[11px] font-bold text-orange-600 transition hover:bg-orange-50 dark:border-slate-800 dark:bg-slate-800/50 dark:text-orange-400 dark:hover:bg-orange-500/10"
+                >
+                  Xem trong Your Work
+                </button>
+              </>
+            )}
+          </div>
+        )}
+
         {/* Toast */}
         {toast && (
           <div
-            className={`fixed bottom-5 right-5 z-50 rounded-xl px-4 py-3 text-sm font-semibold text-white shadow-lg ${
+            className={`fixed right-5 z-50 rounded-xl px-4 py-3 text-sm font-semibold text-white shadow-lg transition-all ${
+              bgPanelOpen && bgJobs.length > 0
+                ? bgPanelMinimized
+                  ? "bottom-16"
+                  : "bottom-56"
+                : "bottom-5"
+            } ${
               toast.kind === "ok" ? "bg-emerald-600" : "bg-red-600"
             }`}
           >
