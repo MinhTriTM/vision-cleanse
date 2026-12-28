@@ -14,6 +14,7 @@ import {
   Copy,
   Database,
   FileJson,
+  FileText,
   FolderOpen,
   GitCompareArrows,
   HardDrive,
@@ -52,6 +53,7 @@ import LandingView from "./components/LandingView";
 import ProfileView from "./components/ProfileView";
 import ScanForm from "./components/ScanForm";
 import SearchResultsView from "./components/SearchResultsView";
+import TermsModal from "./components/TermsModal";
 import type {
   AuthResponse,
   AuthUser,
@@ -175,6 +177,7 @@ export default function App() {
     action?.();
   };
   const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [termsOpen, setTermsOpen] = useState(false);
   const [section, setSection] = useState<SidebarSection>("home");
   const [datasetView, setDatasetView] = useState<"mine" | "analysis">("mine");
   const [myDatasetQuery, setMyDatasetQuery] = useState("");
@@ -1827,28 +1830,59 @@ export default function App() {
 
             {sidebarOpen && (
               authUser ? (
-                <div className="mt-auto rounded-2xl border border-slate-100 bg-slate-50 p-3.5 text-xs text-slate-600 dark:border-slate-800 dark:bg-slate-800/50 dark:text-slate-400">
-                  <div className="mb-1.5 flex items-center gap-2 font-bold text-slate-700 dark:text-slate-200">
-                    <img src="/logo.png" alt="VisionCleanse" className="h-4 w-4 rounded-sm object-contain" />
-                    <span>VisionCleanse</span>
+                <div className="mt-auto space-y-2">
+                  <div className="rounded-2xl border border-slate-100 bg-slate-50 p-3.5 text-xs text-slate-600 dark:border-slate-800 dark:bg-slate-800/50 dark:text-slate-400">
+                    <div className="mb-1.5 flex items-center gap-2 font-bold text-slate-700 dark:text-slate-200">
+                      <img src="/logo.png" alt="VisionCleanse" className="h-4 w-4 rounded-sm object-contain" />
+                      <span>VisionCleanse</span>
+                    </div>
+                    Luôn chạy Dry-run trước. Khi Apply, file trùng được chuyển vào quarantine kèm manifest.json.
                   </div>
-                  Luôn chạy Dry-run trước. Khi Apply, file trùng được chuyển vào quarantine kèm manifest.json.
-                </div>
-              ) : (
-                <div className="mt-auto rounded-2xl border border-orange-200 bg-orange-50 p-3.5 text-xs text-orange-900 dark:border-orange-500/30 dark:bg-orange-500/10 dark:text-orange-200">
-                  <p className="font-bold">Chế độ xem khách</p>
-                  <p className="mt-1 text-[11px] leading-relaxed opacity-90">
-                    Đăng nhập để upload dataset, chỉnh sửa hồ sơ, lưu mục yêu thích và thao tác xóa/khôi phục.
-                  </p>
                   <button
                     type="button"
-                    onClick={() => setAuthModalMode("login")}
-                    className="mt-2.5 w-full rounded-xl bg-orange-600 py-1.5 text-xs font-bold text-white hover:bg-orange-700"
+                    onClick={() => setTermsOpen(true)}
+                    className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-xs font-semibold text-slate-500 transition hover:bg-slate-100 hover:text-orange-600 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-orange-400"
                   >
-                    Đăng nhập ngay
+                    <FileText className="h-4 w-4 shrink-0" />
+                    <span>Điều khoản sử dụng</span>
+                  </button>
+                </div>
+              ) : (
+                <div className="mt-auto space-y-2">
+                  <div className="rounded-2xl border border-orange-200 bg-orange-50 p-3.5 text-xs text-orange-900 dark:border-orange-500/30 dark:bg-orange-500/10 dark:text-orange-200">
+                    <p className="font-bold">Chế độ xem khách</p>
+                    <p className="mt-1 text-[11px] leading-relaxed opacity-90">
+                      Đăng nhập để upload dataset, chỉnh sửa hồ sơ, lưu mục yêu thích và thao tác xóa/khôi phục.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setAuthModalMode("login")}
+                      className="mt-2.5 w-full rounded-xl bg-orange-600 py-1.5 text-xs font-bold text-white hover:bg-orange-700"
+                    >
+                      Đăng nhập ngay
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setTermsOpen(true)}
+                    className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-xs font-semibold text-slate-500 transition hover:bg-slate-100 hover:text-orange-600 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-orange-400"
+                  >
+                    <FileText className="h-4 w-4 shrink-0" />
+                    <span>Điều khoản sử dụng</span>
                   </button>
                 </div>
               )
+            )}
+            {!sidebarOpen && (
+              <button
+                type="button"
+                onClick={() => setTermsOpen(true)}
+                title="Điều khoản sử dụng"
+                aria-label="Điều khoản sử dụng"
+                className="mt-auto flex items-center justify-center rounded-xl p-2.5 text-slate-500 transition hover:bg-slate-100 hover:text-orange-600 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-orange-400"
+              >
+                <FileText className="h-4 w-4" />
+              </button>
             )}
           </aside>
 
@@ -1995,6 +2029,11 @@ export default function App() {
             />
           </div>
         )}
+        <TermsModal
+          open={termsOpen}
+          onClose={() => setTermsOpen(false)}
+          lang={defaultLang === "en" ? "en" : "vi"}
+        />
       </div>
     </div>
   );

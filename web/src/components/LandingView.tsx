@@ -14,6 +14,7 @@ import {
   Tag,
 } from "lucide-react";
 import InfiniteCommunityFeed from "./InfiniteCommunityFeed";
+import TermsModal from "./TermsModal";
 
 interface LandingViewProps {
   lang: "vi" | "en";
@@ -315,6 +316,7 @@ export default function LandingView({
   const [iconIdx, setIconIdx] = useState(0);
   const [activeTab, setActiveTab] = useState<(typeof WORKFLOW_TABS)[number]["id"]>("dedup");
   const [page, setPage] = useState<"home" | "community">("home");
+  const [termsOpen, setTermsOpen] = useState(false);
   const [cursor, setCursor] = useState<{ x: number; y: number; active: boolean }>({
     x: -400,
     y: -400,
@@ -882,6 +884,15 @@ export default function LandingView({
             <ul className="space-y-2 text-xs">
               <li><a href="#security" className="hover:text-orange-400">{en ? "RBAC permissions" : "Phân quyền RBAC"}</a></li>
               <li><span>Rate Limiting</span></li>
+              <li>
+                <button
+                  type="button"
+                  onClick={() => setTermsOpen(true)}
+                  className="hover:text-orange-400"
+                >
+                  {en ? "Terms of Use" : "Điều khoản sử dụng"}
+                </button>
+              </li>
               <li><span>{en ? "Privacy policy" : "Chính sách quyền riêng tư"}</span></li>
             </ul>
           </div>
@@ -913,13 +924,23 @@ export default function LandingView({
                 : "© 2026 VisionCleanse. Mã nguồn mở MIT — Làm sạch dataset Computer Vision."}
             </span>
           </div>
-          <span className="text-[11px] text-slate-600">Powered by VisionCleanse</span>
+          <div className="flex items-center gap-4 text-[11px] text-slate-500">
+            <button
+              type="button"
+              onClick={() => setTermsOpen(true)}
+              className="hover:text-orange-400"
+            >
+              {en ? "Terms of Use" : "Điều khoản sử dụng"}
+            </button>
+            <span className="text-slate-600">Powered by VisionCleanse</span>
+          </div>
         </div>
 
         <div className="mx-auto mt-6 max-w-7xl select-none text-center text-[13vw] font-black leading-[0.82] tracking-tighter text-slate-900 sm:text-[11vw]">
           VISIONCLEANSE
         </div>
       </footer>
+      <TermsModal open={termsOpen} onClose={() => setTermsOpen(false)} lang={lang} />
     </div>
   );
 }

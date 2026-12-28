@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import { loginAccount, registerAccount } from "../api";
 import type { AuthResponse } from "../types";
+import TermsModal from "./TermsModal";
 
 interface AuthViewProps {
   lang?: "vi" | "en";
@@ -61,6 +62,7 @@ export default function AuthView({
 }: AuthViewProps) {
   const en = lang === "en";
   const [mode, setMode] = useState<"login" | "register">(initialMode);
+  const [termsOpen, setTermsOpen] = useState(false);
   const [identifier, setIdentifier] = useState("");
   const [username, setUsername] = useState("");
   const [email, setEmail] = useState("");
@@ -535,9 +537,13 @@ export default function AuthView({
                 />
                 <span>
                   {en ? "I have read and agree to the " : "Tôi đã đọc và đồng ý với "}
-                  <span className="underline decoration-slate-400">
+                  <button
+                    type="button"
+                    onClick={() => setTermsOpen(true)}
+                    className="font-semibold text-orange-600 underline decoration-orange-300 hover:text-orange-700"
+                  >
                     {en ? "Terms of Service" : "Điều khoản sử dụng"}
-                  </span>
+                  </button>
                   .
                 </span>
               </label>
@@ -565,7 +571,18 @@ export default function AuthView({
             </div>
           )}
         </form>
+
+        <div className="mt-5 text-center text-[11px] text-slate-500">
+          <button
+            type="button"
+            onClick={() => setTermsOpen(true)}
+            className="underline decoration-slate-300 transition hover:text-orange-600 hover:decoration-orange-400"
+          >
+            {en ? "Terms of Use" : "Điều khoản sử dụng"}
+          </button>
+        </div>
       </div>
+      <TermsModal open={termsOpen} onClose={() => setTermsOpen(false)} lang={lang} />
     </div>
   );
 }
