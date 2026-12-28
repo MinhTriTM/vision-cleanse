@@ -110,6 +110,7 @@ function ScrollReveal({
 export default function LandingView({ onLogin, onRegister }: LandingViewProps) {
   const [iconIdx, setIconIdx] = useState(0);
   const [activeTab, setActiveTab] = useState<(typeof WORKFLOW_TABS)[number]["id"]>("dedup");
+  const [page, setPage] = useState<"home" | "community">("home");
 
   useEffect(() => {
     const timer = window.setInterval(() => {
@@ -127,7 +128,14 @@ export default function LandingView({ onLogin, onRegister }: LandingViewProps) {
       {/* Sticky Top Navbar */}
       <header className="sticky top-0 z-40 border-b border-slate-100 bg-white/90 backdrop-blur-md">
         <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-4 px-5">
-          <a href="#top" className="flex items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => {
+              setPage("home");
+              window.scrollTo({ top: 0, behavior: "smooth" });
+            }}
+            className="flex items-center gap-2.5"
+          >
             <img
               src="/logo.png"
               alt="VisionCleanse"
@@ -136,22 +144,56 @@ export default function LandingView({ onLogin, onRegister }: LandingViewProps) {
             <span className="text-base font-extrabold tracking-tight text-slate-900">
               Vision<span className="text-orange-600">Cleanse</span>
             </span>
-          </a>
+          </button>
 
           <nav className="hidden items-center gap-7 text-sm font-medium md:flex">
-            <a
-              href="#top"
-              className="border-b-2 border-orange-500 pb-0.5 font-semibold text-slate-900"
+            <button
+              type="button"
+              onClick={() => {
+                setPage("home");
+                window.scrollTo({ top: 0, behavior: "smooth" });
+              }}
+              className={`border-b-2 pb-0.5 transition ${
+                page === "home"
+                  ? "border-orange-500 font-semibold text-slate-900"
+                  : "border-transparent text-slate-600 hover:text-orange-600"
+              }`}
             >
               Trang chủ
-            </a>
-            <a href="#workflows" className="text-slate-600 transition hover:text-orange-600">
+            </button>
+            <a
+              href="#workflows"
+              onClick={() => setPage("home")}
+              className="text-slate-600 transition hover:text-orange-600"
+            >
               Quy trình
             </a>
-            <a href="#integrations" className="text-slate-600 transition hover:text-orange-600">
+            <button
+              type="button"
+              onClick={() => {
+                setPage("community");
+                window.scrollTo({ top: 0, behavior: "smooth" });
+              }}
+              className={`border-b-2 pb-0.5 transition ${
+                page === "community"
+                  ? "border-orange-500 font-semibold text-slate-900"
+                  : "border-transparent text-slate-600 hover:text-orange-600"
+              }`}
+            >
+              Cộng đồng
+            </button>
+            <a
+              href="#integrations"
+              onClick={() => setPage("home")}
+              className="text-slate-600 transition hover:text-orange-600"
+            >
               Kết nối
             </a>
-            <a href="#security" className="text-slate-600 transition hover:text-orange-600">
+            <a
+              href="#security"
+              onClick={() => setPage("home")}
+              className="text-slate-600 transition hover:text-orange-600"
+            >
               Bảo mật
             </a>
           </nav>
@@ -178,6 +220,80 @@ export default function LandingView({ onLogin, onRegister }: LandingViewProps) {
         </div>
       </header>
 
+      {page === "community" ? (
+        <main className="mx-auto max-w-6xl px-5 py-14">
+          <div className="mb-8 flex flex-wrap items-end justify-between gap-4">
+            <div>
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-orange-200 bg-orange-50 px-3 py-1 text-xs font-bold text-orange-700">
+                <img src="/logo.png" alt="VisionCleanse" className="h-4 w-4 rounded-sm object-contain" />
+                Chế độ chỉ xem (Khách)
+              </span>
+              <h1 className="mt-3 text-3xl font-black tracking-tight text-slate-900 sm:text-4xl">
+                Cộng đồng VisionCleanse
+              </h1>
+              <p className="mt-2 max-w-2xl text-sm text-slate-500">
+                Bạn đang xem nội dung công khai. Đăng nhập hoặc đăng ký để đăng bài, chia sẻ dataset,
+                lưu mục yêu thích hoặc chỉnh sửa.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={onLogin}
+              className="inline-flex items-center gap-2 rounded-full bg-orange-600 px-5 py-2.5 text-xs font-bold text-white shadow-sm transition hover:bg-orange-700"
+            >
+              Đăng nhập để tương tác
+              <ArrowRight className="h-3.5 w-3.5" />
+            </button>
+          </div>
+
+          {/* Read-only empty state for public datasets */}
+          <div className="mb-10 flex flex-col items-center justify-center rounded-3xl border border-dashed border-slate-300 bg-slate-50/70 px-6 py-14 text-center">
+            <img src="/logo.png" alt="VisionCleanse" className="mb-3 h-12 w-12 rounded-2xl object-contain opacity-90" />
+            <h2 className="text-lg font-bold text-slate-900">Chưa có dataset cộng đồng công khai</h2>
+            <p className="mt-1 max-w-md text-xs text-slate-500">
+              Khi thành viên đăng tải dataset thật, chúng sẽ xuất hiện tại đây ở chế độ chỉ đọc cho khách.
+            </p>
+          </div>
+
+          {/* Read-only presets */}
+          <div>
+            <h2 className="mb-4 text-xl font-extrabold text-slate-900">
+              Preset cấu hình làm sạch tham khảo
+            </h2>
+            <div className="grid gap-4 md:grid-cols-3">
+              {[
+                {
+                  tag: "Phổ biến",
+                  title: "Ảnh thực địa (YOLO)",
+                  desc: "pHash ≤ 10 · dHash ≤ 10 · near_mode=OR · bật kiểm tra sức khỏe nhãn YOLO.",
+                },
+                {
+                  tag: "Video",
+                  title: "Cắt frame từ video",
+                  desc: "pHash ≤ 6 · dHash ≤ 8 · near_mode=AND · tránh gộp nhầm frame liên tiếp.",
+                },
+                {
+                  tag: "Chặt chẽ",
+                  title: "Dataset y tế / cùng bố cục",
+                  desc: "near_mode=AND · ngưỡng chặt · ưu tiên giữ nguyên xung đột nhãn để rà soát tay.",
+                },
+              ].map((preset) => (
+                <div
+                  key={preset.title}
+                  className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs"
+                >
+                  <span className="inline-block rounded-full bg-orange-50 px-2.5 py-0.5 text-[11px] font-bold text-orange-700">
+                    {preset.tag}
+                  </span>
+                  <h3 className="mt-3 text-base font-bold text-slate-900">{preset.title}</h3>
+                  <p className="mt-1.5 text-xs leading-relaxed text-slate-500">{preset.desc}</p>
+                </div>
+              ))}
+            </div>
+          </div>
+        </main>
+      ) : (
+        <>
       {/* 1. Hero Section */}
       <section id="top" className="relative overflow-hidden px-5 pb-20 pt-16 sm:pt-24">
         <div className="pointer-events-none absolute left-1/2 top-16 -z-10 h-96 w-[640px] -translate-x-1/2 rounded-full bg-gradient-to-r from-orange-100 via-amber-100 to-orange-50 blur-3xl" />
@@ -455,6 +571,8 @@ export default function LandingView({ onLogin, onRegister }: LandingViewProps) {
         </div>
         </ScrollReveal>
       </section>
+        </>
+      )}
 
       {/* 6. Dark Footer with Giant Watermark */}
       <footer className="overflow-hidden bg-slate-950 px-5 pt-16 text-slate-400">
