@@ -1,12 +1,10 @@
 import { useState } from "react";
 import {
-  AlertTriangle,
   ArrowRight,
   Bookmark,
   Cloud,
   Compass,
   Database,
-  GitCompareArrows,
   HardDrive,
   Image as ImageIcon,
   X,
@@ -36,27 +34,6 @@ export default function HomeView({
   const [showSuggestions, setShowSuggestions] = useState(true);
 
   const imagesFound = report?.images_found ?? 0;
-  const dupGroups = report?.duplicate_groups ?? 0;
-  const groupsExact = report?.groups_exact ?? 0;
-  const groupsNear = report?.groups_near ?? 0;
-  const conflicts = report?.label_conflicts ?? 0;
-  const toQuarantine = report?.to_quarantine ?? 0;
-  const keptImages = Math.max(0, imagesFound - toQuarantine);
-  const nonConflictGroups = Math.max(0, dupGroups - conflicts);
-  const conflictPct = dupGroups > 0 ? Math.round((conflicts / dupGroups) * 100) : 0;
-  const keptPct = imagesFound > 0 ? Math.round((keptImages / imagesFound) * 100) : 0;
-  const quarantinePct = imagesFound > 0 ? 100 - keptPct : 0;
-
-  const healthErrors = report?.health?.counts?.errors ?? 0;
-  const healthWarnings = report?.health?.counts?.warnings ?? 0;
-  const healthTotal = healthErrors + healthWarnings;
-  const errPct = healthTotal > 0 ? Math.round((healthErrors / healthTotal) * 100) : 0;
-  const warnPct = healthTotal > 0 ? 100 - errPct : 0;
-
-  const pctStroke = (value: number, total: number, circumference: number) =>
-    total > 0 ? circumference * (value / total) : 0;
-  const donutR = 34;
-  const donutC = 2 * Math.PI * donutR;
 
   const stats = [
     {
@@ -74,22 +51,6 @@ export default function HomeView({
       icon: ImageIcon,
       barColor: "from-amber-500 to-yellow-400",
       badgeColor: "text-amber-600 dark:text-amber-400",
-    },
-    {
-      label: "Nhóm trùng",
-      value: dupGroups,
-      sub: "phát hiện",
-      icon: GitCompareArrows,
-      barColor: "from-orange-500 to-amber-300",
-      badgeColor: "text-orange-500 dark:text-orange-300",
-    },
-    {
-      label: "Xung đột nhãn",
-      value: conflicts,
-      sub: "cần rà soát",
-      icon: AlertTriangle,
-      barColor: "from-rose-500 to-orange-400",
-      badgeColor: "text-rose-600 dark:text-rose-400",
     },
     {
       label: "Đã lưu",
@@ -222,7 +183,7 @@ export default function HomeView({
                 ))}
               </div>
 
-              <div className="relative grid grid-cols-5 items-end gap-3 sm:gap-6">
+              <div className="relative grid grid-cols-3 items-end gap-4 sm:gap-8">
                 {stats.map(({ label, value, sub, icon: Icon, barColor, badgeColor }) => {
                   const pct = value > 0 ? Math.max(12, Math.round((value / maxStat) * 100)) : 4;
                   return (
@@ -266,186 +227,6 @@ export default function HomeView({
             {showStats ? "Ẩn thống kê" : "Hiện thống kê"}
           </button>
         </div>
-
-        {/* Part-of-whole breakdown charts (Donut + Stacked bar) */}
-        {showStats && (
-          <div className="mt-5 grid gap-5 lg:grid-cols-3">
-            {/* Donut 1: Xung đột nhãn trong tổng nhóm trùng */}
-            <div className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
-              <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                Xung đột nhãn / Tổng nhóm trùng
-              </h3>
-              <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-                Cho biết bao nhiêu phần nhóm trùng bị lệch nhãn
-              </p>
-              <div className="mt-4 flex items-center gap-4">
-                <div className="relative flex h-24 w-24 shrink-0 items-center justify-center">
-                  <svg className="h-24 w-24 -rotate-90" viewBox="0 0 88 88">
-                    <circle cx="44" cy="44" r={donutR} fill="none" strokeWidth="10" className="stroke-slate-100 dark:stroke-slate-800" />
-                    {dupGroups > 0 && (
-                      <>
-                        <circle
-                          cx="44"
-                          cy="44"
-                          r={donutR}
-                          fill="none"
-                          strokeWidth="10"
-                          className="stroke-orange-300"
-                          strokeDasharray={`${pctStroke(nonConflictGroups, dupGroups, donutC)} ${donutC}`}
-                        />
-                        <circle
-                          cx="44"
-                          cy="44"
-                          r={donutR}
-                          fill="none"
-                          strokeWidth="10"
-                          className="stroke-rose-500"
-                          strokeDasharray={`${pctStroke(conflicts, dupGroups, donutC)} ${donutC}`}
-                          strokeDashoffset={-pctStroke(nonConflictGroups, dupGroups, donutC)}
-                        />
-                      </>
-                    )}
-                  </svg>
-                  <div className="absolute text-center">
-                    <div className="text-base font-extrabold text-slate-900 dark:text-white">
-                      {conflictPct}%
-                    </div>
-                    <div className="text-[9px] text-slate-400">xung đột</div>
-                  </div>
-                </div>
-                <ul className="min-w-0 flex-1 space-y-1.5 text-xs">
-                  <li className="flex items-center justify-between gap-2">
-                    <span className="inline-flex items-center gap-1.5 text-slate-600 dark:text-slate-300">
-                      <span className="h-2.5 w-2.5 rounded-full bg-rose-500" /> Xung đột
-                    </span>
-                    <b className="text-slate-900 dark:text-white">{conflicts}</b>
-                  </li>
-                  <li className="flex items-center justify-between gap-2">
-                    <span className="inline-flex items-center gap-1.5 text-slate-600 dark:text-slate-300">
-                      <span className="h-2.5 w-2.5 rounded-full bg-orange-300" /> Trùng exact/near
-                    </span>
-                    <b className="text-slate-900 dark:text-white">{nonConflictGroups}</b>
-                  </li>
-                  <li className="flex items-center justify-between gap-2 border-t border-slate-100 pt-1 text-[11px] text-slate-500 dark:border-slate-800">
-                    <span>Trong đó exact / near</span>
-                    <span>
-                      {groupsExact} / {groupsNear}
-                    </span>
-                  </li>
-                </ul>
-              </div>
-            </div>
-
-            {/* Donut 2: Ảnh giữ lại vs Quarantine trong tổng ảnh */}
-            <div className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
-              <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                Cơ cấu ảnh trong tổng đã quét
-              </h3>
-              <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-                Tỷ lệ ảnh giữ lại so với ảnh chuyển quarantine
-              </p>
-              <div className="mt-4 flex items-center gap-4">
-                <div className="relative flex h-24 w-24 shrink-0 items-center justify-center">
-                  <svg className="h-24 w-24 -rotate-90" viewBox="0 0 88 88">
-                    <circle cx="44" cy="44" r={donutR} fill="none" strokeWidth="10" className="stroke-slate-100 dark:stroke-slate-800" />
-                    {imagesFound > 0 && (
-                      <>
-                        <circle
-                          cx="44"
-                          cy="44"
-                          r={donutR}
-                          fill="none"
-                          strokeWidth="10"
-                          className="stroke-emerald-500"
-                          strokeDasharray={`${pctStroke(keptImages, imagesFound, donutC)} ${donutC}`}
-                        />
-                        <circle
-                          cx="44"
-                          cy="44"
-                          r={donutR}
-                          fill="none"
-                          strokeWidth="10"
-                          className="stroke-amber-500"
-                          strokeDasharray={`${pctStroke(toQuarantine, imagesFound, donutC)} ${donutC}`}
-                          strokeDashoffset={-pctStroke(keptImages, imagesFound, donutC)}
-                        />
-                      </>
-                    )}
-                  </svg>
-                  <div className="absolute text-center">
-                    <div className="text-base font-extrabold text-slate-900 dark:text-white">
-                      {keptPct}%
-                    </div>
-                    <div className="text-[9px] text-slate-400">giữ lại</div>
-                  </div>
-                </div>
-                <ul className="min-w-0 flex-1 space-y-1.5 text-xs">
-                  <li className="flex items-center justify-between gap-2">
-                    <span className="inline-flex items-center gap-1.5 text-slate-600 dark:text-slate-300">
-                      <span className="h-2.5 w-2.5 rounded-full bg-emerald-500" /> Giữ lại
-                    </span>
-                    <b className="text-slate-900 dark:text-white">
-                      {keptImages} ({keptPct}%)
-                    </b>
-                  </li>
-                  <li className="flex items-center justify-between gap-2">
-                    <span className="inline-flex items-center gap-1.5 text-slate-600 dark:text-slate-300">
-                      <span className="h-2.5 w-2.5 rounded-full bg-amber-500" /> Quarantine
-                    </span>
-                    <b className="text-slate-900 dark:text-white">
-                      {toQuarantine} ({quarantinePct}%)
-                    </b>
-                  </li>
-                  <li className="flex items-center justify-between gap-2 border-t border-slate-100 pt-1 text-[11px] text-slate-500 dark:border-slate-800">
-                    <span>Tổng ảnh quét</span>
-                    <b>{imagesFound}</b>
-                  </li>
-                </ul>
-              </div>
-            </div>
-
-            {/* Stacked Bar: Lỗi vs Cảnh báo trong tổng health */}
-            <div className="flex flex-col justify-between rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
-              <div>
-                <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                  Phân bổ sức khỏe dataset
-                </h3>
-                <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-                  Tỷ lệ Lỗi nghiêm trọng / Cảnh báo trong tổng vấn đề
-                </p>
-              </div>
-              <div className="my-4 space-y-2">
-                <div className="flex h-4 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
-                  {healthTotal > 0 && (
-                    <>
-                      <div
-                        className="h-full bg-red-500 transition-all duration-500"
-                        style={{ width: `${errPct}%` }}
-                        title={`Lỗi: ${healthErrors} (${errPct}%)`}
-                      />
-                      <div
-                        className="h-full bg-amber-400 transition-all duration-500"
-                        style={{ width: `${warnPct}%` }}
-                        title={`Cảnh báo: ${healthWarnings} (${warnPct}%)`}
-                      />
-                    </>
-                  )}
-                </div>
-                <div className="flex justify-between text-xs font-semibold">
-                  <span className="text-red-600 dark:text-red-400">
-                    Lỗi: {healthErrors} ({errPct}%)
-                  </span>
-                  <span className="text-amber-600 dark:text-amber-400">
-                    Cảnh báo: {healthWarnings} ({warnPct}%)
-                  </span>
-                </div>
-              </div>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                Tổng cộng: <b>{healthTotal}</b> phát hiện sức khỏe
-              </p>
-            </div>
-          </div>
-        )}
       </div>
 
       {/* Dismissible 3-card quick-start row */}
