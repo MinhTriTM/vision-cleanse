@@ -126,6 +126,48 @@ report = clean("/path/to/dataset", dry_run=False,
                quarantine_dir="/path/to/quarantine")
 ```
 
+## Chạy nhanh Giao diện Web (FastAPI + React/TypeScript)
+
+Yêu cầu: **Python 3.10+** và **Node.js 20+**.
+
+### 1. Cài đặt dependency
+
+```bash
+# Cài package lõi + backend FastAPI
+pip install -e . -r web/backend/requirements.txt
+
+# Cài frontend React/Vite
+cd web
+npm ci
+```
+
+### 2. Chạy đồng thời 2 terminal
+
+- **Terminal 1 — Backend API (`http://127.0.0.1:8000`)**:
+  ```bash
+  python web/backend/server.py
+  ```
+- **Terminal 2 — Frontend Web (`http://localhost:5173`)**:
+  ```bash
+  cd web
+  npm run dev
+  ```
+
+> **Lưu ý khi chạy ở máy mới:**
+> - Phải bật cả **backend FastAPI** và **frontend Vite**; nếu chỉ bật frontend sẽ gặp lỗi **`HTTP 500`** từ proxy `/api`.
+> - Database SQLite (`web/backend/data/vision_cleanse.db`) nằm trong `.gitignore` nên sẽ tự khởi tạo sạch theo 5 file `web/backend/schema_*.sql` — hãy tự đăng ký tài khoản mới khi dùng lần đầu.
+> - Nếu muốn triển khai trên **PostgreSQL 16+**, dùng schema và hàm nghiệp vụ tại [`web/backend/schema_postgres.sql`](web/backend/schema_postgres.sql).
+
+### 3. Kiểm tra nhanh
+
+```bash
+# Unit test backend
+python -m unittest discover -s web/backend/tests -v
+
+# Type-check & build production frontend
+cd web && npm run build
+```
+
 ## Bố cục dataset hỗ trợ
 
 Hai bố cục được tự nhận diện:
