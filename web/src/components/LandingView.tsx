@@ -62,6 +62,147 @@ const INTEGRATIONS = [
   "FastAPI",
 ];
 
+function Interactive3DBackground() {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+
+    const spacing = 38;
+    const radius = 190;
+    let width = window.innerWidth;
+    let height = window.innerHeight;
+    let dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+    type Dot = { bx: number; by: number; x: number; y: number; scale: number; energy: number };
+    let dots: Dot[] = [];
+
+    const buildGrid = () => {
+      width = window.innerWidth;
+      height = window.innerHeight;
+      dpr = Math.min(window.devicePixelRatio || 1, 2);
+      canvas.width = Math.floor(width * dpr);
+      canvas.height = Math.floor(height * dpr);
+      canvas.style.width = `${width}px`;
+      canvas.style.height = `${height}px`;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+      dots = [];
+      for (let y = spacing / 2; y < height + spacing; y += spacing) {
+        for (let x = spacing / 2; x < width + spacing; x += spacing) {
+          dots.push({ bx: x, by: y, x, y, scale: 1, energy: 0 });
+        }
+      }
+    };
+
+    buildGrid();
+
+    const mouse = { x: -9999, y: -9999, active: false };
+    const onMove = (e: MouseEvent) => {
+      mouse.x = e.clientX;
+      mouse.y = e.clientY;
+      mouse.active = true;
+    };
+    const onLeave = () => {
+      mouse.active = false;
+    };
+
+    window.addEventListener("mousemove", onMove, { passive: true });
+    document.addEventListener("mouseleave", onLeave);
+    window.addEventListener("resize", buildGrid);
+
+    let rafId = 0;
+    const tick = () => {
+      ctx.clearRect(0, 0, width, height);
+
+      for (const dot of dots) {
+        let tx = dot.bx;
+        let ty = dot.by;
+        let tScale = 1;
+        let tEnergy = 0;
+
+        if (mouse.active) {
+          const dx = dot.bx - mouse.x;
+          const dy = dot.by - mouse.y;
+          const dist = Math.hypot(dx, dy);
+          if (dist < radius && dist > 0.001) {
+            const p = 1 - dist / radius;
+            const eased = p * p * (3 - 2 * p); // smoothstep 3D bulge
+            const push = eased * 22;
+            tx = dot.bx + (dx / dist) * push;
+            ty = dot.by + (dy / dist) * push - eased * 6; // slight upward 3D lift
+            tScale = 1 + eased * 2.6;
+            tEnergy = eased;
+          }
+        }
+
+        // Smooth spring-back interpolation to resting state when cursor leaves
+        dot.x += (tx - dot.x) * 0.14;
+        dot.y += (ty - dot.y) * 0.14;
+        dot.scale += (tScale - dot.scale) * 0.16;
+        dot.energy += (tEnergy - dot.energy) * 0.12;
+
+        const r = 1.65 * dot.scale;
+        if (dot.energy > 0.04) {
+          // 3D colorful warm orange -> amber -> rose gradient around cursor
+          const e = dot.energy;
+          const red = Math.round(249 - e * 10);
+          const green = Math.round(145 - e * 45 + Math.sin(dot.bx * 0.02 + dot.by * 0.02) * 28);
+          const blue = Math.round(60 + e * 65);
+          const alpha = 0.25 + e * 0.65;
+
+          // Grounded soft shadow underneath elevated 3D dot
+          ctx.beginPath();
+          ctx.arc(dot.x, dot.y + e * 6, r * 0.85, 0, Math.PI * 2);
+          ctx.fillStyle = `rgba(234, 88, 12, ${e * 0.16})`;
+          ctx.fill();
+
+          // Elevated glowing 3D orb
+          ctx.beginPath();
+          ctx.arc(dot.x, dot.y, r, 0, Math.PI * 2);
+          ctx.fillStyle = `rgba(${red}, ${green}, ${blue}, ${alpha})`;
+          ctx.fill();
+
+          // Specular highlight dot for crisp 3D depth
+          if (e > 0.25) {
+            ctx.beginPath();
+            ctx.arc(dot.x - r * 0.28, dot.y - r * 0.28, r * 0.3, 0, Math.PI * 2);
+            ctx.fillStyle = `rgba(255, 255, 255, ${e * 0.7})`;
+            ctx.fill();
+          }
+        } else {
+          ctx.beginPath();
+          ctx.arc(dot.x, dot.y, r, 0, Math.PI * 2);
+          ctx.fillStyle = "rgba(148, 163, 184, 0.24)";
+          ctx.fill();
+        }
+      }
+
+      rafId = window.requestAnimationFrame(tick);
+    };
+
+    rafId = window.requestAnimationFrame(tick);
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      window.removeEventListener("mousemove", onMove);
+      document.removeEventListener("mouseleave", onLeave);
+      window.removeEventListener("resize", buildGrid);
+    };
+  }, []);
+
+  return (
+    <canvas
+      ref={canvasRef}
+      aria-hidden="true"
+      className="pointer-events-none fixed inset-0 z-0"
+    />
+  );
+}
+
 function ScrollReveal({
   children,
   delay = 0,
@@ -134,6 +275,9 @@ export default function LandingView({ onLogin, onRegister }: LandingViewProps) {
       onMouseMove={(e) => setCursor({ x: e.clientX, y: e.clientY, active: true })}
       onMouseLeave={() => setCursor((c) => ({ ...c, active: false }))}
     >
+      {/* Interactive 3D color-pop dot background that springs back when cursor moves away */}
+      <Interactive3DBackground />
+
       {/* Subtle warm-orange spotlight following the cursor */}
       <div
         aria-hidden="true"
@@ -315,7 +459,7 @@ export default function LandingView({ onLogin, onRegister }: LandingViewProps) {
       ) : (
         <>
       {/* 1. Hero Section */}
-      <section id="top" className="relative overflow-hidden px-5 pb-20 pt-16 sm:pt-24">
+      <section id="top" className="relative z-10 overflow-hidden px-5 pb-20 pt-16 sm:pt-24">
         <div className="pointer-events-none absolute left-1/2 top-16 -z-10 h-96 w-[640px] -translate-x-1/2 rounded-full bg-gradient-to-r from-orange-100 via-amber-100 to-orange-50 blur-3xl" />
 
         <div className="mx-auto max-w-4xl text-center">
@@ -407,7 +551,7 @@ export default function LandingView({ onLogin, onRegister }: LandingViewProps) {
       </section>
 
       {/* 2. Workflows Section */}
-      <section id="workflows" className="mx-auto max-w-6xl px-5 py-20">
+      <section id="workflows" className="relative z-10 mx-auto max-w-6xl px-5 py-20">
         <ScrollReveal>
         <div className="grid gap-6 md:grid-cols-2 md:items-end">
           <div>
@@ -487,7 +631,7 @@ export default function LandingView({ onLogin, onRegister }: LandingViewProps) {
       </section>
 
       {/* 3. Integrations Marquee */}
-      <section id="integrations" className="overflow-hidden border-y border-slate-100 bg-slate-50/50 py-20">
+      <section id="integrations" className="relative z-10 overflow-hidden border-y border-slate-100 bg-slate-50/75 py-20 backdrop-blur-[1px]">
         <ScrollReveal>
         <div className="mx-auto max-w-3xl px-5 text-center">
           <h2 className="text-3xl font-black tracking-tight text-slate-900 sm:text-4xl">
@@ -517,7 +661,7 @@ export default function LandingView({ onLogin, onRegister }: LandingViewProps) {
       </section>
 
       {/* 4. Security Section */}
-      <section id="security" className="mx-auto max-w-6xl px-5 py-20">
+      <section id="security" className="relative z-10 mx-auto max-w-6xl px-5 py-20">
         <ScrollReveal>
         <div className="grid gap-6 md:grid-cols-2 md:items-end">
           <div>
@@ -565,7 +709,7 @@ export default function LandingView({ onLogin, onRegister }: LandingViewProps) {
       </section>
 
       {/* 5. CTA Section */}
-      <section className="mx-auto max-w-6xl px-5 pb-20 text-center">
+      <section className="relative z-10 mx-auto max-w-6xl px-5 pb-20 text-center">
         <ScrollReveal>
         <span className="text-xs font-extrabold uppercase tracking-widest text-orange-600">
           Bắt đầu ngay
@@ -595,7 +739,7 @@ export default function LandingView({ onLogin, onRegister }: LandingViewProps) {
       )}
 
       {/* 6. Dark Footer with Giant Watermark */}
-      <footer className="overflow-hidden bg-slate-950 px-5 pt-16 text-slate-400">
+      <footer className="relative z-10 overflow-hidden bg-slate-950 px-5 pt-16 text-slate-400">
         <div className="mx-auto grid max-w-6xl gap-10 pb-12 sm:grid-cols-2 lg:grid-cols-4">
           <div>
             <h4 className="mb-3 text-xs font-bold uppercase tracking-wider text-white">
