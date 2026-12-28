@@ -7,7 +7,6 @@ import {
   Loader2,
   Lock,
   Mail,
-  Sparkles,
   User,
 } from "lucide-react";
 import { loginAccount, registerAccount } from "../api";
@@ -97,9 +96,11 @@ export default function AuthView({
       <div className="relative z-10 mx-auto flex w-full max-w-[380px] flex-1 flex-col justify-center px-5 pb-14 pt-2">
         {/* Centered brand logo */}
         <div className="mb-7 flex items-center justify-center gap-2.5">
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-orange-500 to-amber-400 text-white shadow-sm">
-            <Sparkles className="h-5 w-5" />
-          </div>
+          <img
+            src="/logo.png"
+            alt="VisionCleanse"
+            className="h-12 w-12 rounded-xl object-contain"
+          />
           <div className="text-left leading-none">
             <div className="text-xl font-black tracking-tight text-slate-900">
               VISION

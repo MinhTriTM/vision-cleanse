@@ -1435,9 +1435,11 @@ export default function App() {
               onClick={() => setSection("home")}
               className="flex items-center gap-2.5 text-left"
             >
-              <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-orange-600 text-white shadow-sm">
-                <Sparkles className="h-5 w-5" />
-              </div>
+              <img
+                src="/logo.png"
+                alt="VisionCleanse"
+                className="h-9 w-9 rounded-xl object-contain"
+              />
               <div>
                 <div className="text-base font-extrabold leading-tight text-orange-600 dark:text-orange-400">
                   VisionCleanse
