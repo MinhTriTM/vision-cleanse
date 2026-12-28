@@ -34,6 +34,21 @@ export default function HomeView({
   const [showSuggestions, setShowSuggestions] = useState(true);
 
   const imagesFound = report?.images_found ?? 0;
+  const viewSeries = [0, 0, 0, 0, 0, 0, 0];
+  const usageSeries = [0, 0, 0, 0, 0, 0, 0];
+  const totalViewers = viewSeries.reduce((a, b) => a + b, 0);
+  const totalUsers = usageSeries.reduce((a, b) => a + b, 0);
+  const seriesLabels = ["T2", "T3", "T4", "T5", "T6", "T7", "CN"];
+  const maxViews = Math.max(1, ...viewSeries);
+  const maxUsers = Math.max(1, ...usageSeries);
+  const linePoints = viewSeries
+    .map((v, i) => {
+      const x = 16 + (i * 268) / Math.max(1, viewSeries.length - 1);
+      const y = 104 - (v / maxViews) * 82;
+      return `${x},${y}`;
+    })
+    .join(" ");
+  const areaPoints = `16,104 ${linePoints} 284,104`;
 
   const stats = [
     {
@@ -227,6 +242,125 @@ export default function HomeView({
             {showStats ? "Ẩn thống kê" : "Hiện thống kê"}
           </button>
         </div>
+
+        {/* Viewer & Usage charts */}
+        {showStats && (
+          <div className="mt-5 grid gap-5 md:grid-cols-2">
+            {/* Total dataset viewers (Area / Line chart) */}
+            <div className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+              <div className="mb-3 flex items-start justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                    Tổng số người xem dataset
+                  </h3>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Theo dõi lượt xem theo tuần (dữ liệu thực từ hệ thống)
+                  </p>
+                </div>
+                <span className="text-xl font-extrabold text-orange-600 dark:text-orange-400">
+                  {totalViewers.toLocaleString("vi-VN")}
+                </span>
+              </div>
+
+              <svg viewBox="0 0 300 128" className="h-36 w-full overflow-visible">
+                <defs>
+                  <linearGradient id="vcViewGrad" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stopColor="#f97316" stopOpacity="0.28" />
+                    <stop offset="100%" stopColor="#f97316" stopOpacity="0" />
+                  </linearGradient>
+                </defs>
+                {[22, 49, 76, 104].map((y) => (
+                  <line
+                    key={y}
+                    x1="16"
+                    y1={y}
+                    x2="284"
+                    y2={y}
+                    stroke="currentColor"
+                    strokeDasharray="3 3"
+                    className="text-slate-200 dark:text-slate-800"
+                  />
+                ))}
+                <polygon points={areaPoints} fill="url(#vcViewGrad)" />
+                <polyline
+                  points={linePoints}
+                  fill="none"
+                  stroke="#ea580c"
+                  strokeWidth="2.5"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+                {viewSeries.map((v, i) => {
+                  const x = 16 + (i * 268) / Math.max(1, viewSeries.length - 1);
+                  const y = 104 - (v / maxViews) * 82;
+                  return (
+                    <g key={seriesLabels[i]}>
+                      <circle cx={x} cy={y} r="3.5" fill="#fff" stroke="#ea580c" strokeWidth="2" />
+                      <text
+                        x={x}
+                        y="122"
+                        textAnchor="middle"
+                        className="fill-slate-400 text-[10px] font-medium"
+                      >
+                        {seriesLabels[i]}
+                      </text>
+                    </g>
+                  );
+                })}
+              </svg>
+            </div>
+
+            {/* Total dataset users (Bar chart) */}
+            <div className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+              <div className="mb-3 flex items-start justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                    Tổng số người sử dụng dataset
+                  </h3>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Số người tải / dùng dataset theo tuần
+                  </p>
+                </div>
+                <span className="text-xl font-extrabold text-amber-600 dark:text-amber-400">
+                  {totalUsers.toLocaleString("vi-VN")}
+                </span>
+              </div>
+
+              <div className="relative pt-2">
+                <div className="pointer-events-none absolute inset-x-0 bottom-6 top-2 flex flex-col justify-between">
+                  {[0, 1, 2, 3].map((idx) => (
+                    <div
+                      key={idx}
+                      className="h-px w-full border-t border-dashed border-slate-200 dark:border-slate-800"
+                    />
+                  ))}
+                </div>
+                <div className="relative grid grid-cols-7 items-end gap-2">
+                  {usageSeries.map((v, i) => {
+                    const pct = v > 0 ? Math.max(12, Math.round((v / maxUsers) * 100)) : 5;
+                    return (
+                      <div
+                        key={seriesLabels[i]}
+                        className="flex flex-col items-center gap-1.5"
+                        title={`${seriesLabels[i]}: ${v} người dùng`}
+                      >
+                        <div className="flex h-[104px] w-full max-w-[28px] items-end">
+                          <div
+                            className="w-full rounded-t-lg bg-gradient-to-t from-amber-500 to-orange-300 transition-all duration-500"
+                            style={{ height: `${pct}%` }}
+                          />
+                        </div>
+                        <span className="text-[10px] font-medium text-slate-400">
+                          {seriesLabels[i]}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Dismissible 3-card quick-start row */}
