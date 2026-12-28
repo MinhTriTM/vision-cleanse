@@ -72,14 +72,16 @@ function Interactive3DBackground() {
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
 
-    const spacing = 38;
-    const radius = 190;
+    const spacing = 46;
+    const radius = 210;
     let width = window.innerWidth;
     let height = window.innerHeight;
     let dpr = Math.min(window.devicePixelRatio || 1, 2);
+    let cols = 0;
+    let rows = 0;
 
-    type Dot = { bx: number; by: number; x: number; y: number; scale: number; energy: number };
-    let dots: Dot[] = [];
+    type Node = { bx: number; by: number; x: number; y: number; z: number; energy: number };
+    let nodes: Node[] = [];
 
     const buildGrid = () => {
       width = window.innerWidth;
@@ -91,10 +93,14 @@ function Interactive3DBackground() {
       canvas.style.height = `${height}px`;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-      dots = [];
-      for (let y = spacing / 2; y < height + spacing; y += spacing) {
-        for (let x = spacing / 2; x < width + spacing; x += spacing) {
-          dots.push({ bx: x, by: y, x, y, scale: 1, energy: 0 });
+      cols = Math.ceil(width / spacing) + 2;
+      rows = Math.ceil(height / spacing) + 2;
+      nodes = [];
+      for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < cols; c++) {
+          const bx = (c - 0.5) * spacing;
+          const by = (r - 0.5) * spacing;
+          nodes.push({ bx, by, x: bx, y: by, z: 0, energy: 0 });
         }
       }
     };
@@ -112,72 +118,76 @@ function Interactive3DBackground() {
     };
 
     window.addEventListener("mousemove", onMove, { passive: true });
+    document.removeEventListener("mouseleave", onLeave);
     document.addEventListener("mouseleave", onLeave);
     window.addEventListener("resize", buildGrid);
+
+    const drawSegment = (a: Node, b: Node) => {
+      const e = Math.max(a.energy, b.energy);
+      ctx.beginPath();
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+      if (e > 0.03) {
+        const g = Math.round(145 - e * 40);
+        const bl = Math.round(45 + e * 50);
+        ctx.strokeStyle = `rgba(249, ${g}, ${bl}, ${0.22 + e * 0.68})`;
+        ctx.lineWidth = 0.8 + e * 1.4;
+      } else {
+        ctx.strokeStyle = "rgba(148, 163, 184, 0.16)";
+        ctx.lineWidth = 0.7;
+      }
+      ctx.stroke();
+    };
 
     let rafId = 0;
     const tick = () => {
       ctx.clearRect(0, 0, width, height);
 
-      for (const dot of dots) {
-        let tx = dot.bx;
-        let ty = dot.by;
-        let tScale = 1;
+      for (const n of nodes) {
+        let tx = n.bx;
+        let ty = n.by;
+        let tz = 0;
         let tEnergy = 0;
 
         if (mouse.active) {
-          const dx = dot.bx - mouse.x;
-          const dy = dot.by - mouse.y;
+          const dx = n.bx - mouse.x;
+          const dy = n.by - mouse.y;
           const dist = Math.hypot(dx, dy);
           if (dist < radius && dist > 0.001) {
             const p = 1 - dist / radius;
-            const eased = p * p * (3 - 2 * p); // smoothstep 3D bulge
-            const push = eased * 22;
-            tx = dot.bx + (dx / dist) * push;
-            ty = dot.by + (dy / dist) * push - eased * 6; // slight upward 3D lift
-            tScale = 1 + eased * 2.6;
+            const eased = p * p * (3 - 2 * p);
+            const push = eased * 24;
+            tx = n.bx + (dx / dist) * push;
+            ty = n.by + (dy / dist) * push - eased * 14; // upward 3D mesh lift
+            tz = eased;
             tEnergy = eased;
           }
         }
 
-        // Smooth spring-back interpolation to resting state when cursor leaves
-        dot.x += (tx - dot.x) * 0.14;
-        dot.y += (ty - dot.y) * 0.14;
-        dot.scale += (tScale - dot.scale) * 0.16;
-        dot.energy += (tEnergy - dot.energy) * 0.12;
+        // Smooth elastic return when cursor moves away
+        n.x += (tx - n.x) * 0.14;
+        n.y += (ty - n.y) * 0.14;
+        n.z += (tz - n.z) * 0.14;
+        n.energy += (tEnergy - n.energy) * 0.12;
+      }
 
-        const r = 1.65 * dot.scale;
-        if (dot.energy > 0.04) {
-          // 3D colorful warm orange -> amber -> rose gradient around cursor
-          const e = dot.energy;
-          const red = Math.round(249 - e * 10);
-          const green = Math.round(145 - e * 45 + Math.sin(dot.bx * 0.02 + dot.by * 0.02) * 28);
-          const blue = Math.round(60 + e * 65);
-          const alpha = 0.25 + e * 0.65;
+      // Draw 3D wireframe mesh lines underneath cursor
+      for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < cols; c++) {
+          const idx = r * cols + c;
+          const n = nodes[idx];
+          if (c + 1 < cols) drawSegment(n, nodes[idx + 1]);
+          if (r + 1 < rows) drawSegment(n, nodes[idx + cols]);
+        }
+      }
 
-          // Grounded soft shadow underneath elevated 3D dot
+      // Subtle glowing vertex joints around elevated area
+      for (const n of nodes) {
+        if (n.energy > 0.08) {
+          const rad = 1.6 + n.energy * 2.6;
           ctx.beginPath();
-          ctx.arc(dot.x, dot.y + e * 6, r * 0.85, 0, Math.PI * 2);
-          ctx.fillStyle = `rgba(234, 88, 12, ${e * 0.16})`;
-          ctx.fill();
-
-          // Elevated glowing 3D orb
-          ctx.beginPath();
-          ctx.arc(dot.x, dot.y, r, 0, Math.PI * 2);
-          ctx.fillStyle = `rgba(${red}, ${green}, ${blue}, ${alpha})`;
-          ctx.fill();
-
-          // Specular highlight dot for crisp 3D depth
-          if (e > 0.25) {
-            ctx.beginPath();
-            ctx.arc(dot.x - r * 0.28, dot.y - r * 0.28, r * 0.3, 0, Math.PI * 2);
-            ctx.fillStyle = `rgba(255, 255, 255, ${e * 0.7})`;
-            ctx.fill();
-          }
-        } else {
-          ctx.beginPath();
-          ctx.arc(dot.x, dot.y, r, 0, Math.PI * 2);
-          ctx.fillStyle = "rgba(148, 163, 184, 0.24)";
+          ctx.arc(n.x, n.y, rad, 0, Math.PI * 2);
+          ctx.fillStyle = `rgba(234, 88, 12, ${0.28 + n.energy * 0.65})`;
           ctx.fill();
         }
       }
@@ -278,10 +288,10 @@ export default function LandingView({ onLogin, onRegister }: LandingViewProps) {
       {/* Interactive 3D color-pop dot background that springs back when cursor moves away */}
       <Interactive3DBackground />
 
-      {/* Subtle warm-orange spotlight following the cursor */}
+      {/* Subtle warm-orange spotlight strictly below content */}
       <div
         aria-hidden="true"
-        className="pointer-events-none fixed left-0 top-0 z-30 h-[420px] w-[420px] -translate-x-1/2 -translate-y-1/2 rounded-full transition-opacity duration-300"
+        className="pointer-events-none fixed left-0 top-0 z-0 h-[420px] w-[420px] -translate-x-1/2 -translate-y-1/2 rounded-full transition-opacity duration-300"
         style={{
           transform: `translate3d(${cursor.x - 210}px, ${cursor.y - 210}px, 0)`,
           opacity: cursor.active ? 1 : 0,
