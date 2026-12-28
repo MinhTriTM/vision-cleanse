@@ -13,6 +13,7 @@ import {
   Sparkles,
   Tag,
 } from "lucide-react";
+import InfiniteCommunityFeed from "./InfiniteCommunityFeed";
 
 interface LandingViewProps {
   lang: "vi" | "en";
@@ -479,17 +480,13 @@ export default function LandingView({
             </button>
           </div>
 
-          {/* Read-only empty state for public datasets */}
-          <div className="mb-10 flex flex-col items-center justify-center rounded-3xl border border-dashed border-slate-300 bg-slate-50/70 px-6 py-14 text-center">
-            <img src="/logo.png" alt="VisionCleanse" className="mb-3 h-12 w-12 rounded-2xl object-contain opacity-90" />
-            <h2 className="text-lg font-bold text-slate-900">
-              {en ? "No public community datasets yet" : "Chưa có dataset cộng đồng công khai"}
-            </h2>
-            <p className="mt-1 max-w-md text-xs text-slate-500">
-              {en
-                ? "When members publish real datasets, they will appear here in read-only mode for guests."
-                : "Khi thành viên đăng tải dataset thật, chúng sẽ xuất hiện tại đây ở chế độ chỉ đọc cho khách."}
-            </p>
+          {/* Read-only infinite scroll community feed */}
+          <div className="mb-10">
+            <InfiniteCommunityFeed
+              lang={lang}
+              readOnly
+              onRequireAuth={onLogin}
+            />
           </div>
 
           {/* Read-only presets */}

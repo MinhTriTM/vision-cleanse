@@ -45,6 +45,7 @@ import AuthView from "./components/AuthView";
 import DatasetCard from "./components/DatasetCard";
 import DuplicateGroupCard from "./components/DuplicateGroupCard";
 import HomeView from "./components/HomeView";
+import InfiniteCommunityFeed from "./components/InfiniteCommunityFeed";
 import LandingView from "./components/LandingView";
 import ProfileView from "./components/ProfileView";
 import ScanForm from "./components/ScanForm";
@@ -736,10 +737,22 @@ export default function App() {
                 Dataset do cộng đồng chia sẻ sẽ hiển thị tại đây khi được đăng lên cơ sở dữ liệu.
               </p>
             </div>
-            {emptyState(
-              "Chưa có dataset cộng đồng nào",
-              "Hãy là người đầu tiên upload dataset thật từ file .zip hoặc thử các preset cấu hình bên dưới.",
-            )}
+            <InfiniteCommunityFeed
+              savedIds={new Set(savedItems.map((s) => s.id))}
+              onToggleSave={(ds) => requireAuth(() => toggleSaveCard(ds))}
+              onViewDetail={(ds) =>
+                requireAuth(() => {
+                  if (ds.reportPath) {
+                    setReportPathInput(ds.reportPath);
+                    setLoadModalOpen(true);
+                  } else {
+                    setSection("dataset");
+                    setDatasetView("mine");
+                  }
+                })
+              }
+              onRequireAuth={() => requireAuth()}
+            />
           </div>
 
           <div className="space-y-4">

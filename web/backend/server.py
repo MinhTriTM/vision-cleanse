@@ -387,6 +387,104 @@ def api_health() -> dict[str, Any]:
     }
 
 
+@app.get("/api/community/datasets")
+def api_community_datasets(
+    cursor: str | None = Query(default=None),
+    limit: int = Query(default=9, ge=1, le=30),
+    q: str = Query(default="", max_length=120),
+    fmt: str = Query(default="all", alias="format", max_length=32),
+) -> dict[str, Any]:
+    """Keyset/cursor-paginated public dataset listing for infinite scroll."""
+    import contextlib
+    import sqlite3
+
+    where_clauses: list[str] = ["1=1"]
+    params: list[Any] = []
+
+    if cursor and "|" in cursor:
+        cur_updated, cur_id = cursor.split("|", 1)
+        where_clauses.append("(d.updated_at < ? OR (d.updated_at = ? AND d.id < ?))")
+        params.extend([cur_updated, cur_updated, cur_id])
+
+    if fmt and fmt.lower() != "all":
+        where_clauses.append("LOWER(d.format) = LOWER(?)")
+        params.append(fmt.strip())
+
+    if q.strip():
+        like = f"%{q.strip()}%"
+        where_clauses.append("(d.title LIKE ? OR d.description LIKE ? OR d.author LIKE ?)")
+        params.extend([like, like, like])
+
+    sql = f"""
+        SELECT d.id, d.title, d.description, d.thumbnail_url, d.thumbnail_gradient,
+               d.samples_count, d.size_bytes, d.format, d.author, d.version,
+               d.updated_at, d.license, d.is_labeled, d.missing_rate, d.quality_score,
+               d.downloads_count, d.stars_count, d.notebooks_count,
+               d.source_path, d.report_path,
+               COALESCE(GROUP_CONCAT(t.tag, ','), '') AS tags_csv
+        FROM datasets d
+        LEFT JOIN dataset_tags t ON t.dataset_id = d.id
+        WHERE {' AND '.join(where_clauses)}
+        GROUP BY d.id
+        ORDER BY d.updated_at DESC, d.id DESC
+        LIMIT ?
+    """
+    params.append(limit + 1)
+
+    with contextlib.closing(sqlite3.connect(str(DB_PATH), timeout=10.0)) as con:
+        con.row_factory = sqlite3.Row
+        rows = con.execute(sql, params).fetchall()
+
+    has_more = len(rows) > limit
+    page_rows = rows[:limit]
+    items = [
+        {
+            "id": r["id"],
+            "title": r["title"],
+            "description": r["description"],
+            "thumbnailUrl": r["thumbnail_url"] or undefined_none(),
+            "thumbnailGradient": r["thumbnail_gradient"] or "from-orange-500 via-orange-400 to-amber-200",
+            "samplesCount": f"{int(r['samples_count']):,}".replace(",", ".") + " ảnh",
+            "sizeLabel": _format_bytes(int(r["size_bytes"])),
+            "format": r["format"],
+            "tags": [t for t in str(r["tags_csv"]).split(",") if t],
+            "author": r["author"],
+            "updatedAt": r["updated_at"][:10],
+            "version": r["version"],
+            "license": r["license"],
+            "labeled": bool(r["is_labeled"]),
+            "missingRate": f"{float(r['missing_rate'] or 0):.1f}%",
+            "qualityScore": r["quality_score"],
+            "downloads": int(r["downloads_count"]),
+            "stars": int(r["stars_count"]),
+            "notebooks": int(r["notebooks_count"]),
+            "path": r["source_path"],
+            "reportPath": r["report_path"],
+        }
+        for r in page_rows
+    ]
+    next_cursor = (
+        f"{page_rows[-1]['updated_at']}|{page_rows[-1]['id']}"
+        if has_more and page_rows
+        else None
+    )
+    return {"items": items, "next_cursor": next_cursor, "has_more": has_more}
+
+
+def undefined_none() -> None:
+    return None
+
+
+def _format_bytes(num_bytes: int) -> str:
+    if num_bytes >= 1024**3:
+        return f"{num_bytes / (1024**3):.1f} GB"
+    if num_bytes >= 1024**2:
+        return f"{num_bytes / (1024**2):.0f} MB"
+    if num_bytes >= 1024:
+        return f"{num_bytes / 1024:.0f} KB"
+    return f"{num_bytes} B"
+
+
 @app.post("/api/auth/register", status_code=201)
 def api_auth_register(req: RegisterRequest) -> dict[str, Any]:
     try:

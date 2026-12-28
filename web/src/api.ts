@@ -1,6 +1,7 @@
 import type {
   AuthResponse,
   AuthUser,
+  DatasetCardData,
   ManifestEntry,
   ScanRequest,
   ScanResponse,
@@ -137,6 +138,26 @@ export function updateProfile(
     method: "PUT",
     body: JSON.stringify(payload),
   });
+}
+
+export interface CommunityPageResponse {
+  items: DatasetCardData[];
+  next_cursor: string | null;
+  has_more: boolean;
+}
+
+export function fetchCommunityDatasets(params: {
+  cursor?: string | null;
+  limit?: number;
+  q?: string;
+  format?: string;
+}): Promise<CommunityPageResponse> {
+  const qs = new URLSearchParams();
+  if (params.cursor) qs.set("cursor", params.cursor);
+  if (params.limit) qs.set("limit", String(params.limit));
+  if (params.q?.trim()) qs.set("q", params.q.trim());
+  if (params.format && params.format !== "all") qs.set("format", params.format);
+  return jsonRequest<CommunityPageResponse>(`/api/community/datasets?${qs.toString()}`);
 }
 
 export function imageUrl(path: string): string {
