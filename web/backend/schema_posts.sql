@@ -87,12 +87,43 @@ CREATE TABLE IF NOT EXISTS saved_posts (
     FOREIGN KEY (post_id) REFERENCES posts(id) ON DELETE CASCADE
 );
 
+-- 7. Preset cấu hình làm sạch dataset (hiển thị ở mục Cộng đồng & Landing Page)
+CREATE TABLE IF NOT EXISTS cleaning_presets (
+    id              TEXT PRIMARY KEY,
+    author_id       TEXT,                          -- NULL nếu là preset chuẩn hệ thống
+    title           TEXT NOT NULL,
+    tag             TEXT NOT NULL DEFAULT 'Chung',
+    phash_threshold INTEGER NOT NULL DEFAULT 10,
+    dhash_threshold INTEGER NOT NULL DEFAULT 10,
+    near_mode       TEXT NOT NULL DEFAULT 'or'
+                    CHECK (near_mode IN ('or', 'and')),
+    hash_algo       TEXT NOT NULL DEFAULT 'md5'
+                    CHECK (hash_algo IN ('md5', 'sha256')),
+    min_size        INTEGER NOT NULL DEFAULT 32,
+    yolo_enabled    INTEGER NOT NULL DEFAULT 0,
+    charts_enabled  INTEGER NOT NULL DEFAULT 0,
+    is_public       INTEGER NOT NULL DEFAULT 1,
+    sort_order      INTEGER NOT NULL DEFAULT 0,
+    created_at      TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at      TEXT NOT NULL DEFAULT (datetime('now')),
+    FOREIGN KEY (author_id) REFERENCES users(id) ON DELETE SET NULL
+);
+
 -- Chỉ mục tối ưu bảng tin, tìm kiếm & lọc
-CREATE INDEX IF NOT EXISTS idx_posts_author     ON posts(author_id, created_at DESC);
-CREATE INDEX IF NOT EXISTS idx_posts_category   ON posts(category, status);
-CREATE INDEX IF NOT EXISTS idx_posts_dataset    ON posts(dataset_id);
-CREATE INDEX IF NOT EXISTS idx_post_tags_tag    ON post_tags(tag);
-CREATE INDEX IF NOT EXISTS idx_comments_post    ON post_comments(post_id, created_at ASC);
+CREATE INDEX IF NOT EXISTS idx_posts_author        ON posts(author_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_posts_category      ON posts(category, status);
+CREATE INDEX IF NOT EXISTS idx_posts_dataset       ON posts(dataset_id);
+CREATE INDEX IF NOT EXISTS idx_post_tags_tag       ON post_tags(tag);
+CREATE INDEX IF NOT EXISTS idx_comments_post       ON post_comments(post_id, created_at ASC);
+CREATE INDEX IF NOT EXISTS idx_cleaning_presets    ON cleaning_presets(is_public, sort_order ASC);
+
+-- Danh mục preset chuẩn tham chiếu (metadata cấu hình, không phải dữ liệu ảo của người dùng)
+INSERT OR IGNORE INTO cleaning_presets
+    (id, author_id, title, tag, phash_threshold, dhash_threshold, near_mode, hash_algo, min_size, yolo_enabled, charts_enabled, is_public, sort_order)
+VALUES
+    ('preset-yolo-field',   NULL, 'Preset ảnh thực địa (YOLO)',                 'Phổ biến', 10, 10, 'or',  'md5',    32, 1, 0, 1, 1),
+    ('preset-video-frames', NULL, 'Preset cắt frame từ video',                  'Video',     6,  8, 'and', 'md5',    32, 0, 0, 1, 2),
+    ('preset-medical',      NULL, 'Preset dataset y tế / ảnh chụp giống bố cục','Chặt chẽ',  4,  4, 'and', 'sha256', 64, 1, 0, 1, 3);
 
 -- Truy vấn mẫu: lấy feed bài đăng công khai kèm tên tác giả, dataset đính kèm và tags
 -- SELECT p.id, p.title, p.category, p.likes_count, p.comments_count,
