@@ -640,6 +640,178 @@ export default function LandingView({ onLogin, onRegister }: LandingViewProps) {
         </ScrollReveal>
       </section>
 
+      {/* Math Formulas Showcase Section */}
+      <section id="formulas" className="relative z-10 mx-auto max-w-6xl px-5 py-20">
+        <ScrollReveal>
+          <div className="mb-10 grid gap-6 md:grid-cols-2 md:items-end">
+            <div>
+              <span className="text-xs font-extrabold uppercase tracking-widest text-orange-600">
+                Cơ sở toán học
+              </span>
+              <h2 className="mt-2 text-3xl font-black tracking-tight text-slate-900 sm:text-4xl">
+                Công thức cốt lõi trong Xử lý ảnh
+              </h2>
+            </div>
+            <p className="text-sm leading-relaxed text-slate-500">
+              Trình bày rõ ràng các phép biến đổi và thước đo khoảng cách dùng trực tiếp trong lõi
+              VisionCleanse (tự cài đặt bằng Pillow và NumPy).
+            </p>
+          </div>
+        </ScrollReveal>
+
+        <div className="grid gap-5 md:grid-cols-2">
+          {/* Formula 1: Hamming Distance */}
+          <ScrollReveal delay={60}>
+            <div className="group h-full rounded-2xl border border-slate-200 bg-white/95 p-6 shadow-xs transition duration-300 hover:-translate-y-1 hover:border-orange-300 hover:shadow-lg hover:shadow-orange-100/70">
+              <div className="mb-3 flex items-center justify-between gap-2">
+                <h3 className="text-sm font-bold text-slate-900">1. Khoảng cách Hamming</h3>
+                <span className="rounded-full bg-orange-50 px-2.5 py-0.5 text-[10px] font-bold text-orange-700">
+                  So khớp hash
+                </span>
+              </div>
+              <div
+                className="flex min-h-[78px] items-center justify-center overflow-x-auto rounded-xl border border-orange-100 bg-orange-50/45 px-4 py-4 text-base text-slate-900 sm:text-lg"
+                style={{ fontFamily: "'Cambria Math', 'STIX Two Math', Georgia, serif" }}
+              >
+                <span className="whitespace-nowrap">
+                  <i>d</i>
+                  <sub className="text-[11px]">H</sub>(<i>h</i>
+                  <sub className="text-[11px]">1</sub>, <i>h</i>
+                  <sub className="text-[11px]">2</sub>) ={" "}
+                  <span className="inline-flex flex-col items-center px-1 align-middle leading-none">
+                    <span className="text-[10px]">63</span>
+                    <span className="text-xl leading-none">∑</span>
+                    <span className="text-[10px]"><i>i</i>=0</span>
+                  </span>{" "}
+                  (<i>h</i>
+                  <sub className="text-[11px]">1</sub>[<i>i</i>] ⊕ <i>h</i>
+                  <sub className="text-[11px]">2</sub>[<i>i</i>]) ≤ <i>τ</i>
+                </span>
+              </div>
+              <p className="mt-3 text-xs leading-relaxed text-slate-500">
+                Đếm số bit khác nhau giữa hai chuỗi băm 64-bit bằng phép <b className="text-slate-700">XOR (⊕)</b>; hai ảnh được xem là gần giống khi nhỏ hơn hoặc bằng ngưỡng <i>τ</i>.
+              </p>
+            </div>
+          </ScrollReveal>
+
+          {/* Formula 2: 2D DCT-II */}
+          <ScrollReveal delay={140}>
+            <div className="group h-full rounded-2xl border border-slate-200 bg-white/95 p-6 shadow-xs transition duration-300 hover:-translate-y-1 hover:border-orange-300 hover:shadow-lg hover:shadow-orange-100/70">
+              <div className="mb-3 flex items-center justify-between gap-2">
+                <h3 className="text-sm font-bold text-slate-900">2. Biến đổi DCT-II (pHash)</h3>
+                <span className="rounded-full bg-orange-50 px-2.5 py-0.5 text-[10px] font-bold text-orange-700">
+                  Miền tần số
+                </span>
+              </div>
+              <div
+                className="flex min-h-[78px] items-center justify-center overflow-x-auto rounded-xl border border-orange-100 bg-orange-50/45 px-4 py-4 text-sm text-slate-900 sm:text-base"
+                style={{ fontFamily: "'Cambria Math', 'STIX Two Math', Georgia, serif" }}
+              >
+                <span className="whitespace-nowrap">
+                  <i>F</i>(<i>u</i>, <i>v</i>) = <i>C</i>(<i>u</i>)<i>C</i>(<i>v</i>) ·{" "}
+                  <span className="inline-flex flex-col items-center px-0.5 align-middle leading-none">
+                    <span className="text-[9px]"><i>N</i>−1</span>
+                    <span className="text-lg leading-none">∑</span>
+                    <span className="text-[9px]"><i>x</i>=0</span>
+                  </span>
+                  <span className="inline-flex flex-col items-center px-0.5 align-middle leading-none">
+                    <span className="text-[9px]"><i>N</i>−1</span>
+                    <span className="text-lg leading-none">∑</span>
+                    <span className="text-[9px]"><i>y</i>=0</span>
+                  </span>{" "}
+                  <i>f</i>(<i>x</i>, <i>y</i>) cos
+                  <span className="inline-flex flex-col items-center px-1 align-middle text-[11px] leading-tight">
+                    <span className="border-b border-slate-700 px-0.5">
+                      <i>π</i>(2<i>x</i>+1)<i>u</i>
+                    </span>
+                    <span>2<i>N</i></span>
+                  </span>
+                  cos
+                  <span className="inline-flex flex-col items-center px-1 align-middle text-[11px] leading-tight">
+                    <span className="border-b border-slate-700 px-0.5">
+                      <i>π</i>(2<i>y</i>+1)<i>v</i>
+                    </span>
+                    <span>2<i>N</i></span>
+                  </span>
+                </span>
+              </div>
+              <p className="mt-3 text-xs leading-relaxed text-slate-500">
+                Chuyển ảnh xám 32×32 sang miền tần số, giữ lại khối tần số thấp 8×8 để tạo mã pHash bền với nén JPEG và resize.
+              </p>
+            </div>
+          </ScrollReveal>
+
+          {/* Formula 3: dHash Gradient */}
+          <ScrollReveal delay={200}>
+            <div className="group h-full rounded-2xl border border-slate-200 bg-white/95 p-6 shadow-xs transition duration-300 hover:-translate-y-1 hover:border-orange-300 hover:shadow-lg hover:shadow-orange-100/70">
+              <div className="mb-3 flex items-center justify-between gap-2">
+                <h3 className="text-sm font-bold text-slate-900">3. Gradient ngang (dHash)</h3>
+                <span className="rounded-full bg-orange-50 px-2.5 py-0.5 text-[10px] font-bold text-orange-700">
+                  Cấu trúc biên
+                </span>
+              </div>
+              <div
+                className="flex min-h-[78px] items-center justify-center overflow-x-auto rounded-xl border border-orange-100 bg-orange-50/45 px-4 py-4 text-base text-slate-900 sm:text-lg"
+                style={{ fontFamily: "'Cambria Math', 'STIX Two Math', Georgia, serif" }}
+              >
+                <span className="whitespace-nowrap">
+                  <i>b</i>
+                  <sub className="text-[11px]"><i>i</i>,<i>j</i></sub> ={" "}
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="text-2xl font-light text-slate-500">{"{"}</span>
+                    <span className="flex flex-col text-left text-xs leading-snug sm:text-sm">
+                      <span>
+                        1, &nbsp;khi &nbsp;<i>I</i>(<i>i</i>, <i>j</i>) &gt; <i>I</i>(<i>i</i>, <i>j</i>+1)
+                      </span>
+                      <span>0, &nbsp;trường hợp còn lại</span>
+                    </span>
+                  </span>
+                </span>
+              </div>
+              <p className="mt-3 text-xs leading-relaxed text-slate-500">
+                Thu nhỏ ảnh về 9×8 và so sánh mức sáng từng cặp điểm ảnh kề nhau theo chiều ngang để tạo chuỗi nhị phân 64-bit.
+              </p>
+            </div>
+          </ScrollReveal>
+
+          {/* Formula 4: Near-duplicate rule */}
+          <ScrollReveal delay={260}>
+            <div className="group h-full rounded-2xl border border-slate-200 bg-white/95 p-6 shadow-xs transition duration-300 hover:-translate-y-1 hover:border-orange-300 hover:shadow-lg hover:shadow-orange-100/70">
+              <div className="mb-3 flex items-center justify-between gap-2">
+                <h3 className="text-sm font-bold text-slate-900">4. Quy tắc kết luận trùng gần đúng</h3>
+                <span className="rounded-full bg-orange-50 px-2.5 py-0.5 text-[10px] font-bold text-orange-700">
+                  OR / AND
+                </span>
+              </div>
+              <div
+                className="flex min-h-[78px] flex-col items-center justify-center gap-1.5 overflow-x-auto rounded-xl border border-orange-100 bg-orange-50/45 px-4 py-4 text-sm text-slate-900 sm:text-base"
+                style={{ fontFamily: "'Cambria Math', 'STIX Two Math', Georgia, serif" }}
+              >
+                <span className="whitespace-nowrap">
+                  <b className="mr-1.5 font-sans text-[11px] uppercase text-orange-600">OR:</b>
+                  <i>dup</i>(<i>A</i>, <i>B</i>) ⇔ (<i>d</i>
+                  <sub className="text-[10px]">pHash</sub> ≤ <i>τ</i>
+                  <sub className="text-[10px]"><i>p</i></sub>) ∨ (<i>d</i>
+                  <sub className="text-[10px]">dHash</sub> ≤ <i>τ</i>
+                  <sub className="text-[10px]"><i>d</i></sub>)
+                </span>
+                <span className="whitespace-nowrap">
+                  <b className="mr-1.5 font-sans text-[11px] uppercase text-orange-600">AND:</b>
+                  <i>dup</i>(<i>A</i>, <i>B</i>) ⇔ (<i>d</i>
+                  <sub className="text-[10px]">pHash</sub> ≤ <i>τ</i>
+                  <sub className="text-[10px]"><i>p</i></sub>) ∧ (<i>d</i>
+                  <sub className="text-[10px]">dHash</sub> ≤ <i>τ</i>
+                  <sub className="text-[10px]"><i>d</i></sub>)
+                </span>
+              </div>
+              <p className="mt-3 text-xs leading-relaxed text-slate-500">
+                Ưu tiên giữ split theo thứ tự <b className="text-slate-700">test ≻ val ≻ train</b> để chống rò rỉ dữ liệu đánh giá.
+              </p>
+            </div>
+          </ScrollReveal>
+        </div>
+      </section>
+
       {/* 3. Integrations Marquee */}
       <section id="integrations" className="relative z-10 overflow-hidden border-y border-slate-100 bg-slate-50/75 py-20 backdrop-blur-[1px]">
         <ScrollReveal>
