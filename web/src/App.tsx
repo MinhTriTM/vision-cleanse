@@ -37,6 +37,7 @@ import { chartUrl, fetchManifest, loadReportFile, restoreManifest, runScan } fro
 import DatasetCard from "./components/DatasetCard";
 import DuplicateGroupCard from "./components/DuplicateGroupCard";
 import HomeView from "./components/HomeView";
+import ProfileView from "./components/ProfileView";
 import ScanForm from "./components/ScanForm";
 import type { CleanReport, DatasetCardData, ManifestEntry, ScanRequest, ScanSource, SidebarSection, TabId } from "./types";
 
@@ -476,24 +477,20 @@ export default function App() {
   const renderSectionPlaceholder = () => {
     if (section === "profile") {
       return (
-        <div className="space-y-5">
-          <div className="flex flex-wrap items-center gap-5 rounded-2xl border border-slate-200/80 bg-white p-6 shadow-sm dark:border-slate-800 dark:bg-slate-900">
-            <div className="flex h-20 w-20 items-center justify-center rounded-2xl bg-gradient-to-br from-orange-500 to-amber-500 text-2xl font-extrabold text-white shadow-md">
-              VC
-            </div>
-            <div className="flex-1">
-              <h2 className="text-2xl font-bold text-slate-900 dark:text-white">Người dùng VisionCleanse</h2>
-              <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-                Phiên làm việc cục bộ · Làm sạch &amp; kiểm tra dataset Computer Vision
-              </p>
-            </div>
-          </div>
-          <div className="grid gap-4 sm:grid-cols-3">
-            <StatCard label="Phiên quét gần đây" value={recentReports.length} icon={Briefcase} accent="bg-orange-50 text-orange-600 dark:bg-orange-500/15 dark:text-orange-400" />
-            <StatCard label="Mục đã lưu" value={savedItems.length} icon={Bookmark} accent="bg-amber-50 text-amber-600 dark:bg-amber-500/15 dark:text-amber-400" />
-            <StatCard label="Ảnh đã quét (phiên hiện tại)" value={report?.images_found ?? 0} icon={ImageIcon} accent="bg-emerald-50 text-emerald-600 dark:bg-emerald-500/15 dark:text-emerald-400" />
-          </div>
-        </div>
+        <ProfileView
+          report={report}
+          recentCount={recentReports.length}
+          savedCount={savedItems.length}
+          onOpenDataset={() => {
+            setSection("dataset");
+            setTab("stats");
+          }}
+          onOpenUpload={() => {
+            setSection("upload");
+            setTab("scan");
+            setScanMenuOpen(true);
+          }}
+        />
       );
     }
 
