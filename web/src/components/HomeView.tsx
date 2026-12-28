@@ -32,14 +32,19 @@ export default function HomeView({
 }: HomeViewProps) {
   const [showStats, setShowStats] = useState(true);
   const [chartMode, setChartMode] = useState<"split" | "combo">("split");
+  const [timeRange, setTimeRange] = useState<"month" | "year">("month");
   const [showSuggestions, setShowSuggestions] = useState(true);
 
   const imagesFound = report?.images_found ?? 0;
-  const viewSeries = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
-  const usageSeries = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+  const isMonthly = timeRange === "month";
+  const rangeLabel = isMonthly ? "theo tháng" : "theo năm";
+  const seriesLabels = isMonthly
+    ? ["T1", "T2", "T3", "T4", "T5", "T6", "T7", "T8", "T9", "T10", "T11", "T12"]
+    : ["2022", "2023", "2024", "2025", "2026"];
+  const viewSeries = seriesLabels.map(() => 0);
+  const usageSeries = seriesLabels.map(() => 0);
   const totalViewers = viewSeries.reduce((a, b) => a + b, 0);
   const totalUsers = usageSeries.reduce((a, b) => a + b, 0);
-  const seriesLabels = ["T1", "T2", "T3", "T4", "T5", "T6", "T7", "T8", "T9", "T10", "T11", "T12"];
   const maxViews = Math.max(1, ...viewSeries);
   const maxUsers = Math.max(1, ...usageSeries);
   const linePoints = viewSeries
@@ -227,29 +232,40 @@ export default function HomeView({
 
         <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2 dark:border-slate-800">
           {showStats ? (
-            <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5 text-[11px] font-bold dark:border-slate-700 dark:bg-slate-900">
-              <button
-                type="button"
-                onClick={() => setChartMode("split")}
-                className={`rounded-md px-2.5 py-1 transition ${
-                  chartMode === "split"
-                    ? "bg-orange-600 text-white"
-                    : "text-slate-500 hover:text-slate-800 dark:text-slate-300"
-                }`}
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5 text-[11px] font-bold dark:border-slate-700 dark:bg-slate-900">
+                <button
+                  type="button"
+                  onClick={() => setChartMode("split")}
+                  className={`rounded-md px-2.5 py-1 transition ${
+                    chartMode === "split"
+                      ? "bg-orange-600 text-white"
+                      : "text-slate-500 hover:text-slate-800 dark:text-slate-300"
+                  }`}
+                >
+                  Tách đôi
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setChartMode("combo")}
+                  className={`rounded-md px-2.5 py-1 transition ${
+                    chartMode === "combo"
+                      ? "bg-orange-600 text-white"
+                      : "text-slate-500 hover:text-slate-800 dark:text-slate-300"
+                  }`}
+                >
+                  Combo Chart
+                </button>
+              </div>
+              <select
+                value={timeRange}
+                onChange={(e) => setTimeRange(e.target.value as "month" | "year")}
+                aria-label="Chọn khoảng thời gian thống kê"
+                className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-bold text-slate-700 outline-none transition hover:border-orange-300 focus:border-orange-500 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
               >
-                Tách đôi
-              </button>
-              <button
-                type="button"
-                onClick={() => setChartMode("combo")}
-                className={`rounded-md px-2.5 py-1 transition ${
-                  chartMode === "combo"
-                    ? "bg-orange-600 text-white"
-                    : "text-slate-500 hover:text-slate-800 dark:text-slate-300"
-                }`}
-              >
-                Combo Chart
-              </button>
+                <option value="month">Theo tháng</option>
+                <option value="year">Theo năm</option>
+              </select>
             </div>
           ) : (
             <span />
@@ -269,7 +285,7 @@ export default function HomeView({
             <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                  Phễu chuyển đổi theo tháng: Xem → Sử dụng dataset
+                  Phễu chuyển đổi {rangeLabel}: Xem → Sử dụng dataset
                 </h3>
                 <p className="text-[11px] text-slate-500 dark:text-slate-400">
                   Cột cam nhạt: Lượt xem (trục trái) · Đường cam đậm: Lượt sử dụng (trục phải)
@@ -316,14 +332,15 @@ export default function HomeView({
 
               {/* Columns: Views */}
               {viewSeries.map((v, i) => {
+                const barWidth = isMonthly ? 20 : 42;
                 const cx = 44 + (i * 512) / Math.max(1, viewSeries.length - 1);
                 const h = v > 0 ? Math.max(6, (v / maxViews) * 116) : 4;
                 return (
                   <g key={`bar-${seriesLabels[i]}`}>
                     <rect
-                      x={cx - 10}
+                      x={cx - barWidth / 2}
                       y={148 - h}
-                      width="20"
+                      width={barWidth}
                       height={h}
                       rx="6"
                       className="fill-amber-300/80 dark:fill-amber-400/50"
@@ -378,7 +395,7 @@ export default function HomeView({
                     Tổng số người xem dataset
                   </h3>
                   <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                    Theo dõi lượt xem theo tháng (dữ liệu thực từ hệ thống)
+                    Theo dõi lượt xem {rangeLabel} (dữ liệu thực từ hệ thống)
                   </p>
                 </div>
                 <span className="text-xl font-extrabold text-orange-600 dark:text-orange-400">
@@ -442,7 +459,7 @@ export default function HomeView({
                     Tổng số người sử dụng dataset
                   </h3>
                   <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                    Số người tải / dùng dataset theo tháng
+                    Số người tải / dùng dataset {rangeLabel}
                   </p>
                 </div>
                 <span className="text-xl font-extrabold text-amber-600 dark:text-amber-400">
@@ -459,7 +476,11 @@ export default function HomeView({
                     />
                   ))}
                 </div>
-                <div className="relative grid grid-cols-12 items-end gap-1.5">
+                <div
+                  className={`relative grid items-end gap-1.5 ${
+                    isMonthly ? "grid-cols-12" : "grid-cols-5"
+                  }`}
+                >
                   {usageSeries.map((v, i) => {
                     const pct = v > 0 ? Math.max(12, Math.round((v / maxUsers) * 100)) : 5;
                     return (
@@ -468,7 +489,11 @@ export default function HomeView({
                         className="flex flex-col items-center gap-1.5"
                         title={`${seriesLabels[i]}: ${v} người dùng`}
                       >
-                        <div className="flex h-[104px] w-full max-w-[28px] items-end">
+                        <div
+                          className={`flex h-[104px] w-full items-end ${
+                            isMonthly ? "max-w-[28px]" : "max-w-[44px]"
+                          }`}
+                        >
                           <div
                             className="w-full rounded-t-lg bg-gradient-to-t from-amber-500 to-orange-300 transition-all duration-500"
                             style={{ height: `${pct}%` }}
