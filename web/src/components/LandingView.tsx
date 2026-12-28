@@ -26,29 +26,56 @@ const CYCLE_ICONS = [Sparkles, ScanSearch, ShieldCheck, Code2];
 const WORKFLOW_TABS = [
   {
     id: "dedup",
-    label: "Phát hiện trùng",
-    heading: "Lọc trùng 2 vòng thông minh",
-    subheading: "Bắt cả ảnh copy-paste lẫn ảnh resize, nén lại JPEG.",
-    body: "Vòng 1 dùng MD5 / SHA-256 để phát hiện file giống hệt. Vòng 2 dùng pHash & dHash tự cài đặt bằng Pillow + numpy, ưu tiên giữ test > val > train để ngăn rò rỉ dữ liệu.",
-    bullets: ["Tự động gộp nhóm với Union-Find", "Hỗ trợ luật near_mode: OR / AND", "Quy tắc chọn keeper tất định"],
+    label: { vi: "Phát hiện trùng", en: "Duplicate detection" },
+    heading: { vi: "Lọc trùng 2 vòng thông minh", en: "Two-stage smart deduplication" },
+    subheading: {
+      vi: "Bắt cả ảnh copy-paste lẫn ảnh resize, nén lại JPEG.",
+      en: "Catch exact copies as well as resized and recompressed JPEGs.",
+    },
+    body: {
+      vi: "Vòng 1 dùng MD5 / SHA-256 để phát hiện file giống hệt. Vòng 2 dùng pHash & dHash tự cài đặt bằng Pillow + numpy, ưu tiên giữ test > val > train để ngăn rò rỉ dữ liệu.",
+      en: "Stage 1 uses MD5 / SHA-256 for exact copies. Stage 2 uses custom pHash & dHash (Pillow + numpy), keeping test > val > train to prevent data leakage.",
+    },
+    bullets: {
+      vi: ["Tự động gộp nhóm với Union-Find", "Hỗ trợ luật near_mode: OR / AND", "Quy tắc chọn keeper tất định"],
+      en: ["Automatic grouping via Union-Find", "Supports near_mode: OR / AND rules", "Deterministic keeper selection"],
+    },
     icon: GitCompareArrows,
   },
   {
     id: "health",
-    label: "Sức khỏe ảnh",
-    heading: "Kiểm định toàn diện dataset",
-    subheading: "Phát hiện sớm file lỗi trước khi đưa vào huấn luyện.",
-    body: "Tự động rà soát file rỗng 0 byte, ảnh hỏng, ảnh trơn đơn sắc, ảnh quá nhỏ, trùng tên khác nội dung và các bất thường trong thư mục split.",
-    bullets: ["Chẩn đoán nhãn YOLO .txt chi tiết", "Cảnh báo dòng sai định dạng / rỗng", "Phát hiện class id ngoài data.yaml"],
+    label: { vi: "Sức khỏe ảnh", en: "Image health" },
+    heading: { vi: "Kiểm định toàn diện dataset", en: "Comprehensive dataset audit" },
+    subheading: {
+      vi: "Phát hiện sớm file lỗi trước khi đưa vào huấn luyện.",
+      en: "Catch broken files early before starting model training.",
+    },
+    body: {
+      vi: "Tự động rà soát file rỗng 0 byte, ảnh hỏng, ảnh trơn đơn sắc, ảnh quá nhỏ, trùng tên khác nội dung và các bất thường trong thư mục split.",
+      en: "Automatically scans for empty 0-byte files, corrupt images, blank/solid frames, tiny images, filename collisions, and split anomalies.",
+    },
+    bullets: {
+      vi: ["Chẩn đoán nhãn YOLO .txt chi tiết", "Cảnh báo dòng sai định dạng / rỗng", "Phát hiện class id ngoài data.yaml"],
+      en: ["Detailed YOLO .txt label diagnostics", "Flags malformed and empty label files", "Detects class IDs outside data.yaml"],
+    },
     icon: HeartPulse,
   },
   {
     id: "sync",
-    label: "Đồng bộ nhãn",
-    heading: "Không bao giờ xóa cứng",
-    subheading: "Xung đột nhãn giữ nguyên để bạn rà soát tay.",
-    body: "Khi chạy Apply, file trùng và file nhãn YOLO tương ứng được chuyển vào thư mục quarantine kèm manifest.json để khôi phục (Undo) bất kỳ lúc nào. Hỗ trợ đồng bộ COCO JSON.",
-    bullets: ["Mặc định Dry-run an toàn tuyệt đối", "Xuất manifest.json hỗ trợ Undo", "Không ghi đè file COCO gốc"],
+    label: { vi: "Đồng bộ nhãn", en: "Label sync" },
+    heading: { vi: "Không bao giờ xóa cứng", en: "Never hard-deletes your files" },
+    subheading: {
+      vi: "Xung đột nhãn giữ nguyên để bạn rà soát tay.",
+      en: "Label conflicts are preserved intact for manual review.",
+    },
+    body: {
+      vi: "Khi chạy Apply, file trùng và file nhãn YOLO tương ứng được chuyển vào thư mục quarantine kèm manifest.json để khôi phục (Undo) bất kỳ lúc nào. Hỗ trợ đồng bộ COCO JSON.",
+      en: "When running Apply, duplicates and paired YOLO labels are moved to quarantine with manifest.json for full Undo. Supports safe COCO JSON sync.",
+    },
+    bullets: {
+      vi: ["Mặc định Dry-run an toàn tuyệt đối", "Xuất manifest.json hỗ trợ Undo", "Không ghi đè file COCO gốc"],
+      en: ["Safe Dry-run mode by default", "Exports manifest.json for Undo", "Never overwrites source COCO files"],
+    },
     icon: Tag,
   },
 ] as const;
@@ -455,35 +482,58 @@ export default function LandingView({
           {/* Read-only empty state for public datasets */}
           <div className="mb-10 flex flex-col items-center justify-center rounded-3xl border border-dashed border-slate-300 bg-slate-50/70 px-6 py-14 text-center">
             <img src="/logo.png" alt="VisionCleanse" className="mb-3 h-12 w-12 rounded-2xl object-contain opacity-90" />
-            <h2 className="text-lg font-bold text-slate-900">Chưa có dataset cộng đồng công khai</h2>
+            <h2 className="text-lg font-bold text-slate-900">
+              {en ? "No public community datasets yet" : "Chưa có dataset cộng đồng công khai"}
+            </h2>
             <p className="mt-1 max-w-md text-xs text-slate-500">
-              Khi thành viên đăng tải dataset thật, chúng sẽ xuất hiện tại đây ở chế độ chỉ đọc cho khách.
+              {en
+                ? "When members publish real datasets, they will appear here in read-only mode for guests."
+                : "Khi thành viên đăng tải dataset thật, chúng sẽ xuất hiện tại đây ở chế độ chỉ đọc cho khách."}
             </p>
           </div>
 
           {/* Read-only presets */}
           <div>
             <h2 className="mb-4 text-xl font-extrabold text-slate-900">
-              Preset cấu hình làm sạch tham khảo
+              {en ? "Reference cleaning presets" : "Preset cấu hình làm sạch tham khảo"}
             </h2>
             <div className="grid gap-4 md:grid-cols-3">
-              {[
-                {
-                  tag: "Phổ biến",
-                  title: "Ảnh thực địa (YOLO)",
-                  desc: "pHash ≤ 10 · dHash ≤ 10 · near_mode=OR · bật kiểm tra sức khỏe nhãn YOLO.",
-                },
-                {
-                  tag: "Video",
-                  title: "Cắt frame từ video",
-                  desc: "pHash ≤ 6 · dHash ≤ 8 · near_mode=AND · tránh gộp nhầm frame liên tiếp.",
-                },
-                {
-                  tag: "Chặt chẽ",
-                  title: "Dataset y tế / cùng bố cục",
-                  desc: "near_mode=AND · ngưỡng chặt · ưu tiên giữ nguyên xung đột nhãn để rà soát tay.",
-                },
-              ].map((preset) => (
+              {(en
+                ? [
+                    {
+                      tag: "Popular",
+                      title: "Field photos (YOLO)",
+                      desc: "pHash ≤ 10 · dHash ≤ 10 · near_mode=OR · enable YOLO label health checks.",
+                    },
+                    {
+                      tag: "Video",
+                      title: "Extracted video frames",
+                      desc: "pHash ≤ 6 · dHash ≤ 8 · near_mode=AND · avoid merging consecutive frames.",
+                    },
+                    {
+                      tag: "Strict",
+                      title: "Medical / similar-layout sets",
+                      desc: "near_mode=AND · tighter thresholds · preserve label conflicts for manual review.",
+                    },
+                  ]
+                : [
+                    {
+                      tag: "Phổ biến",
+                      title: "Ảnh thực địa (YOLO)",
+                      desc: "pHash ≤ 10 · dHash ≤ 10 · near_mode=OR · bật kiểm tra sức khỏe nhãn YOLO.",
+                    },
+                    {
+                      tag: "Video",
+                      title: "Cắt frame từ video",
+                      desc: "pHash ≤ 6 · dHash ≤ 8 · near_mode=AND · tránh gộp nhầm frame liên tiếp.",
+                    },
+                    {
+                      tag: "Chặt chẽ",
+                      title: "Dataset y tế / cùng bố cục",
+                      desc: "near_mode=AND · ngưỡng chặt · ưu tiên giữ nguyên xung đột nhãn để rà soát tay.",
+                    },
+                  ]
+              ).map((preset) => (
                 <div
                   key={preset.title}
                   className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs transition duration-300 hover:-translate-y-1 hover:border-orange-300 hover:shadow-lg hover:shadow-orange-100/70"
@@ -563,18 +613,18 @@ export default function LandingView({
               </div>
               <div className="space-y-1.5 text-slate-600">
                 <div className="rounded-lg bg-orange-50 px-2.5 py-1.5 font-semibold text-orange-700">
-                  Upload dataset
+                  {en ? "Upload dataset" : "Upload dataset"}
                 </div>
-                <div className="px-2.5 py-1.5">Dataset của tôi</div>
-                <div className="px-2.5 py-1.5">Your Work</div>
-                <div className="px-2.5 py-1.5">Cộng đồng</div>
-                <div className="px-2.5 py-1.5">Đã lưu</div>
+                <div className="px-2.5 py-1.5">{en ? "My datasets" : "Dataset của tôi"}</div>
+                <div className="px-2.5 py-1.5">{en ? "Your Work" : "Your Work"}</div>
+                <div className="px-2.5 py-1.5">{en ? "Community" : "Cộng đồng"}</div>
+                <div className="px-2.5 py-1.5">{en ? "Saved" : "Đã lưu"}</div>
               </div>
             </div>
 
             <div className="flex flex-col items-center justify-center p-8 text-center">
               <h3 className="text-xl font-extrabold text-slate-900">
-                Làm sạch dữ liệu, chuẩn hóa mô hình
+                {en ? "Clean your data, sharpen your models" : "Làm sạch dữ liệu, chuẩn hóa mô hình"}
               </h3>
               <div className="mt-4 inline-flex rounded-full bg-slate-100 p-1 text-xs font-bold">
                 <span className="rounded-full bg-slate-900 px-4 py-1 text-white">Dry-run</span>
@@ -583,10 +633,12 @@ export default function LandingView({
               <div className="mt-6 w-full max-w-md rounded-2xl border-2 border-dashed border-orange-300 bg-orange-50/40 p-6">
                 <FileArchive className="mx-auto mb-2 h-8 w-8 text-orange-600" />
                 <p className="text-xs font-bold text-slate-800">
-                  Import file dataset .zip (Classic hoặc YOLO)
+                  {en ? "Import .zip dataset (Classic or YOLO)" : "Import file dataset .zip (Classic hoặc YOLO)"}
                 </p>
                 <p className="mt-1 text-[11px] text-slate-500">
-                  Chống Zip-Slip · Kiểm tra MD5 + pHash + dHash tự động
+                  {en
+                    ? "Zip-Slip protected · Automatic MD5 + pHash + dHash checks"
+                    : "Chống Zip-Slip · Kiểm tra MD5 + pHash + dHash tự động"}
                 </p>
               </div>
             </div>
@@ -601,15 +653,16 @@ export default function LandingView({
         <div className="grid gap-6 md:grid-cols-2 md:items-end">
           <div>
             <span className="text-xs font-extrabold uppercase tracking-widest text-orange-600">
-              Quy trình làm sạch
+              {en ? "Cleaning workflow" : "Quy trình làm sạch"}
             </span>
             <h2 className="mt-2 text-3xl font-black tracking-tight text-slate-900 sm:text-4xl">
-              Trợ thủ chuẩn bị dataset của bạn
+              {en ? "Your dataset preparation partner" : "Trợ thủ chuẩn bị dataset của bạn"}
             </h2>
           </div>
           <p className="text-sm leading-relaxed text-slate-500">
-            Chỉ cần tải file .zip lên. VisionCleanse tự nhận diện bố cục, tính hash, nhóm ảnh trùng
-            lặp, kiểm tra sức khỏe nhãn và giữ toàn bộ kết quả sẵn sàng để bạn duyệt lại.
+            {en
+              ? "Just upload a .zip archive. VisionCleanse detects the layout, hashes every image, groups duplicates, audits label health, and keeps results ready for review."
+              : "Chỉ cần tải file .zip lên. VisionCleanse tự nhận diện bố cục, tính hash, nhóm ảnh trùng lặp, kiểm tra sức khỏe nhãn và giữ toàn bộ kết quả sẵn sàng để bạn duyệt lại."}
           </p>
         </div>
         </ScrollReveal>
@@ -628,7 +681,7 @@ export default function LandingView({
                   : "border border-slate-200 bg-white text-slate-600 hover:border-orange-300"
               }`}
             >
-              {t.label}
+              {en ? t.label.en : t.label.vi}
             </button>
           ))}
         </div>
@@ -636,11 +689,17 @@ export default function LandingView({
         {/* Feature Card */}
         <div className="mt-6 grid gap-8 rounded-3xl bg-slate-50 p-8 sm:p-10 lg:grid-cols-2 lg:items-center">
           <div>
-            <h3 className="text-2xl font-black text-slate-900">{currentWf.heading}</h3>
-            <p className="mt-2 text-sm font-semibold text-orange-600">{currentWf.subheading}</p>
-            <p className="mt-4 text-sm leading-relaxed text-slate-600">{currentWf.body}</p>
+            <h3 className="text-2xl font-black text-slate-900">
+              {en ? currentWf.heading.en : currentWf.heading.vi}
+            </h3>
+            <p className="mt-2 text-sm font-semibold text-orange-600">
+              {en ? currentWf.subheading.en : currentWf.subheading.vi}
+            </p>
+            <p className="mt-4 text-sm leading-relaxed text-slate-600">
+              {en ? currentWf.body.en : currentWf.body.vi}
+            </p>
             <ul className="mt-5 space-y-2">
-              {currentWf.bullets.map((b) => (
+              {(en ? currentWf.bullets.en : currentWf.bullets.vi).map((b) => (
                 <li key={b} className="flex items-center gap-2 text-sm text-slate-700">
                   <CheckCircle2 className="h-4 w-4 shrink-0 text-orange-600" />
                   <span>{b}</span>
@@ -652,7 +711,7 @@ export default function LandingView({
               onClick={onRegister}
               className="mt-7 inline-flex items-center gap-2 rounded-full bg-slate-900 px-6 py-2.5 text-xs font-bold text-white transition hover:bg-orange-600"
             >
-              Dùng thử ngay
+              {en ? "Try it now" : "Dùng thử ngay"}
               <ArrowRight className="h-3.5 w-3.5" />
             </button>
           </div>
@@ -666,9 +725,13 @@ export default function LandingView({
             <div className="mb-4 flex h-16 w-16 items-center justify-center rounded-2xl bg-gradient-to-br from-orange-500 to-amber-400 text-white shadow-md">
               <CurrentWfIcon className="h-8 w-8" />
             </div>
-            <p className="text-base font-extrabold text-slate-900">{currentWf.label}</p>
+            <p className="text-base font-extrabold text-slate-900">
+              {en ? currentWf.label.en : currentWf.label.vi}
+            </p>
             <p className="mt-1 max-w-xs text-center text-xs text-slate-500">
-              Xuất báo cáo `report.json`, `report.html`, `conflict_report.csv` và 25 biểu đồ PNG.
+              {en
+                ? "Exports report.json, report.html, conflict_report.csv, and 25 PNG charts."
+                : "Xuất báo cáo report.json, report.html, conflict_report.csv và 25 biểu đồ PNG."}
             </p>
           </div>
         </div>
@@ -713,15 +776,16 @@ export default function LandingView({
         <div className="grid gap-6 md:grid-cols-2 md:items-end">
           <div>
             <span className="text-xs font-extrabold uppercase tracking-widest text-orange-600">
-              Bảo mật
+              {en ? "Security" : "Bảo mật"}
             </span>
             <h2 className="mt-2 text-3xl font-black tracking-tight text-slate-900 sm:text-4xl">
-              An toàn &amp; Quyền riêng tư
+              {en ? "Privacy and security" : "An toàn & Quyền riêng tư"}
             </h2>
           </div>
           <p className="text-sm leading-relaxed text-slate-500">
-            Được thiết kế với nguyên tắc an toàn dữ liệu ngay từ lõi: không xóa cứng, kiểm soát truy
-            cập theo vai trò và giới hạn tần suất request.
+            {en
+              ? "Built with data safety at the core: no hard deletes, role-based access control, and strict request rate limiting."
+              : "Được thiết kế với nguyên tắc an toàn dữ liệu ngay từ lõi: không xóa cứng, kiểm soát truy cập theo vai trò và giới hạn tần suất request."}
           </p>
         </div>
         </ScrollReveal>
@@ -732,10 +796,13 @@ export default function LandingView({
             <div className="mb-4 inline-flex h-11 w-11 items-center justify-center rounded-xl bg-orange-50 text-orange-600 transition duration-300 group-hover:scale-110 group-hover:bg-orange-600 group-hover:text-white">
               <Lock className="h-5 w-5" />
             </div>
-            <h3 className="text-lg font-bold text-slate-900">Bảo vệ file &amp; chống Path Traversal</h3>
+            <h3 className="text-lg font-bold text-slate-900">
+              {en ? "File protection & Path Traversal defense" : "Bảo vệ file & chống Path Traversal"}
+            </h3>
             <p className="mt-2 text-sm leading-relaxed text-slate-500">
-              Kiểm tra phạm vi thư mục nghiêm ngặt, chặn Zip-Slip khi giải nén file .zip, mặc định
-              chạy Dry-run và lưu manifest.json để hoàn tác bất kỳ lúc nào.
+              {en
+                ? "Strict directory scoping, Zip-Slip blocking during archive extraction, Dry-run by default, and manifest.json for instant undo."
+                : "Kiểm tra phạm vi thư mục nghiêm ngặt, chặn Zip-Slip khi giải nén file .zip, mặc định chạy Dry-run và lưu manifest.json để hoàn tác bất kỳ lúc nào."}
             </p>
           </div>
           </ScrollReveal>
@@ -745,10 +812,13 @@ export default function LandingView({
             <div className="mb-4 inline-flex h-11 w-11 items-center justify-center rounded-xl bg-orange-50 text-orange-600 transition duration-300 group-hover:scale-110 group-hover:bg-orange-600 group-hover:text-white">
               <ShieldCheck className="h-5 w-5" />
             </div>
-            <h3 className="text-lg font-bold text-slate-900">Xác thực &amp; Phân quyền RBAC</h3>
+            <h3 className="text-lg font-bold text-slate-900">
+              {en ? "Authentication & RBAC" : "Xác thực & Phân quyền RBAC"}
+            </h3>
             <p className="mt-2 text-sm leading-relaxed text-slate-500">
-              Mật khẩu băm scrypt kèm salt ngẫu nhiên, session token lưu hash SHA-256, Rate Limiting
-              chống brute-force và kiểm soát quyền sở hữu chống BOLA/IDOR.
+              {en
+                ? "scrypt password hashing with random salt, SHA-256 session tokens, brute-force rate limiting, and BOLA/IDOR ownership checks."
+                : "Mật khẩu băm scrypt kèm salt ngẫu nhiên, session token lưu hash SHA-256, Rate Limiting chống brute-force và kiểm soát quyền sở hữu chống BOLA/IDOR."}
             </p>
           </div>
           </ScrollReveal>
@@ -790,47 +860,47 @@ export default function LandingView({
         <div className="mx-auto grid max-w-6xl gap-10 pb-12 sm:grid-cols-2 lg:grid-cols-4">
           <div>
             <h4 className="mb-3 text-xs font-bold uppercase tracking-wider text-white">
-              Sản phẩm
+              {en ? "Product" : "Sản phẩm"}
             </h4>
             <ul className="space-y-2 text-xs">
-              <li><a href="#top" className="hover:text-orange-400">Trang chủ</a></li>
-              <li><a href="#workflows" className="hover:text-orange-400">Quy trình làm sạch</a></li>
-              <li><a href="#integrations" className="hover:text-orange-400">Kết nối công cụ</a></li>
+              <li><a href="#top" className="hover:text-orange-400">{en ? "Home" : "Trang chủ"}</a></li>
+              <li><a href="#workflows" className="hover:text-orange-400">{en ? "Workflows" : "Quy trình làm sạch"}</a></li>
+              <li><a href="#integrations" className="hover:text-orange-400">{en ? "Integrations" : "Kết nối công cụ"}</a></li>
             </ul>
           </div>
           <div>
             <h4 className="mb-3 text-xs font-bold uppercase tracking-wider text-white">
-              Tài liệu
+              {en ? "Documentation" : "Tài liệu"}
             </h4>
             <ul className="space-y-2 text-xs">
-              <li><span>Hướng dẫn sử dụng</span></li>
-              <li><span>Định dạng YOLO / COCO</span></li>
+              <li><span>{en ? "Usage guide" : "Hướng dẫn sử dụng"}</span></li>
+              <li><span>{en ? "YOLO / COCO formats" : "Định dạng YOLO / COCO"}</span></li>
               <li><span>Dry-run &amp; Quarantine</span></li>
             </ul>
           </div>
           <div>
             <h4 className="mb-3 text-xs font-bold uppercase tracking-wider text-white">
-              Bảo mật
+              {en ? "Security" : "Bảo mật"}
             </h4>
             <ul className="space-y-2 text-xs">
-              <li><a href="#security" className="hover:text-orange-400">Phân quyền RBAC</a></li>
+              <li><a href="#security" className="hover:text-orange-400">{en ? "RBAC permissions" : "Phân quyền RBAC"}</a></li>
               <li><span>Rate Limiting</span></li>
-              <li><span>Chính sách quyền riêng tư</span></li>
+              <li><span>{en ? "Privacy policy" : "Chính sách quyền riêng tư"}</span></li>
             </ul>
           </div>
           <div>
             <h4 className="mb-3 text-xs font-bold uppercase tracking-wider text-white">
-              Tài khoản
+              {en ? "Account" : "Tài khoản"}
             </h4>
             <ul className="space-y-2 text-xs">
               <li>
                 <button type="button" onClick={onLogin} className="hover:text-orange-400">
-                  Đăng nhập
+                  {en ? "Log in" : "Đăng nhập"}
                 </button>
               </li>
               <li>
                 <button type="button" onClick={onRegister} className="hover:text-orange-400">
-                  Đăng ký miễn phí
+                  {en ? "Sign up free" : "Đăng ký miễn phí"}
                 </button>
               </li>
             </ul>
@@ -840,7 +910,11 @@ export default function LandingView({
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 border-t border-slate-800 pt-6 text-xs text-slate-500">
           <div className="flex items-center gap-2.5">
             <img src="/logo.png" alt="VisionCleanse" className="h-7 w-7 rounded-lg object-contain" />
-            <span>© 2026 VisionCleanse. Mã nguồn mở MIT — Làm sạch dataset Computer Vision.</span>
+            <span>
+              {en
+                ? "© 2026 VisionCleanse. MIT Open Source — Computer Vision Dataset Cleansing."
+                : "© 2026 VisionCleanse. Mã nguồn mở MIT — Làm sạch dataset Computer Vision."}
+            </span>
           </div>
           <span className="text-[11px] text-slate-600">Powered by VisionCleanse</span>
         </div>

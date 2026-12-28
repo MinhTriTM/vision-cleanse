@@ -30,24 +30,26 @@ type FieldErrors = Partial<
 const USERNAME_RE = /^[a-zA-Z0-9_-]{3,32}$/;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
-function friendlyErrorMessage(err: unknown): string {
+function friendlyErrorMessage(err: unknown, en: boolean): string {
   const raw = err instanceof Error ? err.message : String(err);
   if (/failed to fetch|networkerror|load failed/i.test(raw)) {
-    return "Không kết nối được tới máy chủ Backend (http://127.0.0.1:8000). Hãy kiểm tra server đã chạy chưa.";
+    return en
+      ? "Cannot reach Backend API (http://127.0.0.1:8000). Please make sure the server is running."
+      : "Không kết nối được tới máy chủ Backend (http://127.0.0.1:8000). Hãy kiểm tra server đã chạy chưa.";
   }
-  return raw || "Đã xảy ra lỗi không xác định. Vui lòng thử lại.";
+  return raw || (en ? "An unexpected error occurred. Please try again." : "Đã xảy ra lỗi không xác định. Vui lòng thử lại.");
 }
 
-function passwordStrength(pwd: string): { label: string; score: number; color: string } {
+function passwordStrength(pwd: string, en: boolean): { label: string; score: number; color: string } {
   let score = 0;
   if (pwd.length >= 8) score += 1;
   if (/[A-Za-z]/.test(pwd) && /\d/.test(pwd)) score += 1;
   if (/[A-Z]/.test(pwd) && /[a-z]/.test(pwd)) score += 1;
   if (/[^A-Za-z0-9]/.test(pwd) || pwd.length >= 12) score += 1;
-  if (score <= 1) return { label: "Yếu", score: 1, color: "bg-red-500" };
-  if (score === 2) return { label: "Trung bình", score: 2, color: "bg-amber-500" };
-  if (score === 3) return { label: "Khá", score: 3, color: "bg-orange-500" };
-  return { label: "Mạnh", score: 4, color: "bg-emerald-500" };
+  if (score <= 1) return { label: en ? "Weak" : "Yếu", score: 1, color: "bg-red-500" };
+  if (score === 2) return { label: en ? "Fair" : "Trung bình", score: 2, color: "bg-amber-500" };
+  if (score === 3) return { label: en ? "Good" : "Khá", score: 3, color: "bg-orange-500" };
+  return { label: en ? "Strong" : "Mạnh", score: 4, color: "bg-emerald-500" };
 }
 
 export default function AuthView({
@@ -96,50 +98,54 @@ export default function AuthView({
     if (mode === "login") {
       const id = identifier.trim();
       if (!id) {
-        errs.identifier = "Vui lòng nhập username hoặc email.";
+        errs.identifier = en ? "Please enter your username or email." : "Vui lòng nhập username hoặc email.";
       } else if (/\s/.test(id)) {
-        errs.identifier = "Username/email không được chứa khoảng trắng.";
+        errs.identifier = en ? "Username/email cannot contain spaces." : "Username/email không được chứa khoảng trắng.";
       } else if (id.length < 3) {
-        errs.identifier = "Username/email phải có ít nhất 3 ký tự.";
+        errs.identifier = en ? "Must be at least 3 characters." : "Username/email phải có ít nhất 3 ký tự.";
       }
       if (!password) {
-        errs.password = "Vui lòng nhập mật khẩu.";
+        errs.password = en ? "Please enter your password." : "Vui lòng nhập mật khẩu.";
       }
     } else {
       const dname = displayName.trim();
       const uname = username.trim();
       const mail = email.trim();
       if (!dname) {
-        errs.displayName = "Vui lòng nhập tên hiển thị.";
+        errs.displayName = en ? "Please enter your display name." : "Vui lòng nhập tên hiển thị.";
       } else if (dname.length < 2 || dname.length > 80) {
-        errs.displayName = "Tên hiển thị phải từ 2 đến 80 ký tự.";
+        errs.displayName = en ? "Display name must be 2–80 characters." : "Tên hiển thị phải từ 2 đến 80 ký tự.";
       }
       if (!uname) {
-        errs.username = "Vui lòng nhập username.";
+        errs.username = en ? "Please enter a username." : "Vui lòng nhập username.";
       } else if (!USERNAME_RE.test(uname)) {
-        errs.username = "Username 3–32 ký tự, chỉ gồm chữ không dấu, số, '_' hoặc '-'.";
+        errs.username = en
+          ? "3–32 characters: letters, numbers, '_', '-' only."
+          : "Username 3–32 ký tự, chỉ gồm chữ không dấu, số, '_' hoặc '-'.";
       }
       if (!mail) {
-        errs.email = "Vui lòng nhập email.";
+        errs.email = en ? "Please enter your email." : "Vui lòng nhập email.";
       } else if (!EMAIL_RE.test(mail)) {
-        errs.email = "Định dạng email không hợp lệ.";
+        errs.email = en ? "Please enter a valid email address." : "Định dạng email không hợp lệ.";
       }
       if (!password) {
-        errs.password = "Vui lòng nhập mật khẩu.";
+        errs.password = en ? "Please enter a password." : "Vui lòng nhập mật khẩu.";
       } else if (password.length < 8) {
-        errs.password = "Mật khẩu phải có ít nhất 8 ký tự.";
+        errs.password = en ? "Password must be at least 8 characters." : "Mật khẩu phải có ít nhất 8 ký tự.";
       } else if (password.length > 128) {
-        errs.password = "Mật khẩu không được vượt quá 128 ký tự.";
+        errs.password = en ? "Password must not exceed 128 characters." : "Mật khẩu không được vượt quá 128 ký tự.";
       } else if (!/[A-Za-z]/.test(password) || !/\d/.test(password)) {
-        errs.password = "Mật khẩu nên gồm cả chữ cái và chữ số.";
+        errs.password = en ? "Include both letters and numbers." : "Mật khẩu nên gồm cả chữ cái và chữ số.";
       }
       if (!confirmPassword) {
-        errs.confirmPassword = "Vui lòng nhập lại mật khẩu.";
+        errs.confirmPassword = en ? "Please confirm your password." : "Vui lòng nhập lại mật khẩu.";
       } else if (confirmPassword !== password) {
-        errs.confirmPassword = "Mật khẩu nhập lại không khớp.";
+        errs.confirmPassword = en ? "Passwords do not match." : "Mật khẩu nhập lại không khớp.";
       }
       if (!agreeTerms || !agreePrivacy) {
-        errs.agreements = "Vui lòng đồng ý với Điều khoản sử dụng và Chính sách bảo mật.";
+        errs.agreements = en
+          ? "Please agree to the Terms of Service and Privacy Policy."
+          : "Vui lòng đồng ý với Điều khoản sử dụng và Chính sách bảo mật.";
       }
     }
     setFieldErrors(errs);
@@ -149,7 +155,9 @@ export default function AuthView({
   const handleOAuthHint = (provider: string) => {
     setError("");
     setInfo(
-      `Đăng nhập bằng ${provider} cần cấu hình OAuth Client ID ở backend. Hiện hãy đăng nhập/đăng ký bằng Email bên dưới.`,
+      en
+        ? `${provider} sign-in requires configuring an OAuth Client ID on the backend. Please use Email below for now.`
+        : `Đăng nhập bằng ${provider} cần cấu hình OAuth Client ID ở backend. Hiện hãy đăng nhập/đăng ký bằng Email bên dưới.`,
     );
   };
 
@@ -175,7 +183,7 @@ export default function AuthView({
       }
       onAuthenticated(auth);
     } catch (err) {
-      setError(friendlyErrorMessage(err));
+      setError(friendlyErrorMessage(err, en));
     } finally {
       setLoading(false);
     }
@@ -188,7 +196,7 @@ export default function AuthView({
         : "border-slate-200 focus:border-orange-500 focus:ring-2 focus:ring-orange-500/15"
     }`;
 
-  const strength = passwordStrength(password);
+  const strength = passwordStrength(password, en);
 
   return (
     <div className="relative flex min-h-screen flex-col overflow-hidden bg-white text-slate-900">
@@ -276,7 +284,7 @@ export default function AuthView({
               <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z" />
               <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z" />
             </svg>
-            Đăng nhập với Google
+            {en ? "Log in with Google" : "Đăng nhập với Google"}
           </button>
 
           <button
@@ -287,7 +295,7 @@ export default function AuthView({
             <svg viewBox="0 0 24 24" className="h-4 w-4 fill-slate-900">
               <path d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12" />
             </svg>
-            Đăng nhập với GitHub
+            {en ? "Log in with GitHub" : "Đăng nhập với GitHub"}
           </button>
         </div>
 
@@ -325,7 +333,7 @@ export default function AuthView({
                       setDisplayName(e.target.value);
                       clearFieldError("displayName");
                     }}
-                    placeholder="Tên hiển thị (họ và tên)"
+                    placeholder={en ? "Display name (full name)" : "Tên hiển thị (họ và tên)"}
                     className={inputClass(Boolean(fieldErrors.displayName))}
                   />
                 </div>
@@ -347,7 +355,7 @@ export default function AuthView({
                       setUsername(e.target.value);
                       clearFieldError("username");
                     }}
-                    placeholder="Username (vd: kiet_cv)"
+                    placeholder={en ? "Username (e.g. kiet_cv)" : "Username (vd: kiet_cv)"}
                     className={inputClass(Boolean(fieldErrors.username))}
                   />
                 </div>
@@ -392,7 +400,7 @@ export default function AuthView({
                     setIdentifier(e.target.value);
                     clearFieldError("identifier");
                   }}
-                  placeholder="Username hoặc email"
+                  placeholder={en ? "Username or email" : "Username hoặc email"}
                   className={inputClass(Boolean(fieldErrors.identifier))}
                 />
               </div>
@@ -415,7 +423,15 @@ export default function AuthView({
                   setPassword(e.target.value);
                   clearFieldError("password");
                 }}
-                placeholder={mode === "register" ? "Mật khẩu (tối thiểu 8 ký tự, chữ + số)" : "Mật khẩu"}
+                placeholder={
+                  mode === "register"
+                    ? en
+                      ? "Password (8+ chars, letters & numbers)"
+                      : "Mật khẩu (tối thiểu 8 ký tự, chữ + số)"
+                    : en
+                      ? "Password"
+                      : "Mật khẩu"
+                }
                 className={`${inputClass(Boolean(fieldErrors.password))} pr-9`}
               />
               <button
@@ -459,7 +475,7 @@ export default function AuthView({
                     setConfirmPassword(e.target.value);
                     clearFieldError("confirmPassword");
                   }}
-                  placeholder="Nhập lại mật khẩu"
+                  placeholder={en ? "Confirm password" : "Nhập lại mật khẩu"}
                   className={`${inputClass(Boolean(fieldErrors.confirmPassword))} pr-9`}
                 />
                 <button
@@ -518,8 +534,11 @@ export default function AuthView({
                   className="mt-0.5 h-3.5 w-3.5 rounded accent-orange-600"
                 />
                 <span>
-                  Tôi đã đọc và đồng ý với{" "}
-                  <span className="underline decoration-slate-400">Điều khoản sử dụng</span>.
+                  {en ? "I have read and agree to the " : "Tôi đã đọc và đồng ý với "}
+                  <span className="underline decoration-slate-400">
+                    {en ? "Terms of Service" : "Điều khoản sử dụng"}
+                  </span>
+                  .
                 </span>
               </label>
               <label className="flex cursor-pointer items-start gap-2">
@@ -533,8 +552,11 @@ export default function AuthView({
                   className="mt-0.5 h-3.5 w-3.5 rounded accent-orange-600"
                 />
                 <span>
-                  Tôi đã đọc và đồng ý với{" "}
-                  <span className="underline decoration-slate-400">Chính sách bảo mật</span>.
+                  {en ? "I have read and acknowledge the " : "Tôi đã đọc và đồng ý với "}
+                  <span className="underline decoration-slate-400">
+                    {en ? "Privacy Policy" : "Chính sách bảo mật"}
+                  </span>
+                  .
                 </span>
               </label>
               {fieldErrors.agreements && (
