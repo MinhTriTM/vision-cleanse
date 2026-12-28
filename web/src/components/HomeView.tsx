@@ -9,7 +9,6 @@ import {
   GitCompareArrows,
   HardDrive,
   Image as ImageIcon,
-  TrendingUp,
   X,
 } from "lucide-react";
 import type { CleanReport } from "../types";
@@ -44,39 +43,45 @@ export default function HomeView({
     {
       label: "Datasets",
       value: recentCount,
-      delta: recentCount > 0 ? recentCount : null,
       sub: "đã quét",
       icon: Database,
+      barColor: "from-orange-600 to-orange-400",
+      badgeColor: "text-orange-600 dark:text-orange-400",
     },
     {
       label: "Ảnh đã quét",
       value: imagesFound,
-      delta: imagesFound > 0 ? imagesFound : null,
       sub: "tổng cộng",
       icon: ImageIcon,
+      barColor: "from-amber-500 to-yellow-400",
+      badgeColor: "text-amber-600 dark:text-amber-400",
     },
     {
       label: "Nhóm trùng",
       value: dupGroups,
-      delta: null,
       sub: "phát hiện",
       icon: GitCompareArrows,
+      barColor: "from-orange-500 to-amber-300",
+      badgeColor: "text-orange-500 dark:text-orange-300",
     },
     {
       label: "Xung đột nhãn",
       value: conflicts,
-      delta: null,
       sub: "cần rà soát",
       icon: AlertTriangle,
+      barColor: "from-rose-500 to-orange-400",
+      badgeColor: "text-rose-600 dark:text-rose-400",
     },
     {
       label: "Đã lưu",
       value: savedCount,
-      delta: null,
       sub: "mục đánh dấu",
       icon: Bookmark,
+      barColor: "from-emerald-500 to-teal-400",
+      badgeColor: "text-emerald-600 dark:text-emerald-400",
     },
   ];
+  const maxStat = Math.max(1, ...stats.map((s) => s.value));
 
   const cards = [
     {
@@ -169,35 +174,67 @@ export default function HomeView({
         </div>
       </div>
 
-      {/* Horizontal Stats Strip + Hide/Show toggle */}
+      {/* Vertical Column Bar Chart + Hide/Show toggle */}
       <div>
         {showStats && (
-          <div className="grid grid-cols-2 gap-6 sm:grid-cols-3 lg:grid-cols-5">
-            {stats.map(({ label, value, delta, sub, icon: Icon }) => (
-              <div key={label} className="space-y-3">
-                <div className="flex items-center gap-2.5">
-                  <span className="flex h-8 w-8 items-center justify-center rounded-full border border-orange-200 bg-orange-50 text-orange-600 dark:border-orange-500/30 dark:bg-orange-500/15 dark:text-orange-300">
-                    <Icon className="h-4 w-4" />
-                  </span>
-                  <span className="text-sm font-semibold text-slate-800 dark:text-slate-200">
-                    {label}
-                  </span>
-                </div>
-                <div className="border-l-2 border-orange-200 pl-3.5 dark:border-orange-500/30">
-                  <div className="flex items-baseline gap-2">
-                    <span className="text-xl font-bold text-slate-900 dark:text-white">
-                      {value}
-                    </span>
-                    {delta !== null && (
-                      <span className="inline-flex items-center gap-0.5 text-xs font-semibold text-emerald-600 dark:text-emerald-400">
-                        <TrendingUp className="h-3 w-3" /> {delta}
-                      </span>
-                    )}
-                  </div>
-                  <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">{sub}</p>
-                </div>
+          <div className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+            <div className="mb-6 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-base font-bold text-slate-900 dark:text-white">
+                  Biểu đồ thống kê tổng quan
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  So sánh nhanh quy mô dataset, ảnh đã quét và các vấn đề phát hiện
+                </p>
               </div>
-            ))}
+              <span className="rounded-full bg-orange-50 px-3 py-1 text-[11px] font-bold text-orange-700 dark:bg-orange-500/15 dark:text-orange-300">
+                Biểu đồ cột
+              </span>
+            </div>
+
+            <div className="relative pt-4">
+              {/* Subtle horizontal grid lines */}
+              <div className="pointer-events-none absolute inset-x-0 bottom-14 top-4 flex flex-col justify-between">
+                {[0, 1, 2, 3].map((idx) => (
+                  <div
+                    key={idx}
+                    className="h-px w-full border-t border-dashed border-slate-200 dark:border-slate-800"
+                  />
+                ))}
+              </div>
+
+              <div className="relative grid grid-cols-5 items-end gap-3 sm:gap-6">
+                {stats.map(({ label, value, sub, icon: Icon, barColor, badgeColor }) => {
+                  const pct = value > 0 ? Math.max(12, Math.round((value / maxStat) * 100)) : 4;
+                  return (
+                    <div
+                      key={label}
+                      className="group flex flex-col items-center text-center"
+                      title={`${label}: ${value} ${sub}`}
+                    >
+                      <span className={`mb-2 text-sm font-extrabold sm:text-base ${badgeColor}`}>
+                        {value.toLocaleString("vi-VN")}
+                      </span>
+                      <div className="flex h-44 w-full max-w-[72px] items-end justify-center">
+                        <div
+                          className={`w-full rounded-t-xl bg-gradient-to-t ${barColor} shadow-sm transition-all duration-700 ease-out group-hover:scale-x-105 group-hover:brightness-110`}
+                          style={{ height: `${pct}%` }}
+                        />
+                      </div>
+                      <div className="mt-3 flex flex-col items-center gap-1">
+                        <span className="flex h-7 w-7 items-center justify-center rounded-full border border-orange-200 bg-orange-50 text-orange-600 dark:border-orange-500/30 dark:bg-orange-500/15 dark:text-orange-300">
+                          <Icon className="h-3.5 w-3.5" />
+                        </span>
+                        <span className="text-[11px] font-bold text-slate-800 dark:text-slate-100 sm:text-xs">
+                          {label}
+                        </span>
+                        <span className="hidden text-[10px] text-slate-400 sm:inline">{sub}</span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
           </div>
         )}
 
