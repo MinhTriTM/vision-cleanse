@@ -31,6 +31,7 @@ export default function HomeView({
   onOpenCommunity,
 }: HomeViewProps) {
   const [showStats, setShowStats] = useState(true);
+  const [chartMode, setChartMode] = useState<"split" | "combo">("split");
   const [showSuggestions, setShowSuggestions] = useState(true);
 
   const imagesFound = report?.images_found ?? 0;
@@ -52,31 +53,40 @@ export default function HomeView({
 
   const stats = [
     {
-      label: "Datasets",
+      label: "Datasets đã quét",
       value: recentCount,
-      sub: "đã quét",
+      sub: "tổng phiên quét",
       icon: Database,
-      barColor: "from-orange-600 to-orange-400",
-      badgeColor: "text-orange-600 dark:text-orange-400",
+      stroke: "#ea580c",
+      tint: "bg-orange-50 text-orange-600 dark:bg-orange-500/15 dark:text-orange-400",
+      spark: [0, 0, 0, 0, Math.max(0, recentCount - 1), recentCount],
     },
     {
       label: "Ảnh đã quét",
       value: imagesFound,
-      sub: "tổng cộng",
+      sub: "tổng ảnh đã xử lý",
       icon: ImageIcon,
-      barColor: "from-amber-500 to-yellow-400",
-      badgeColor: "text-amber-600 dark:text-amber-400",
+      stroke: "#f59e0b",
+      tint: "bg-amber-50 text-amber-600 dark:bg-amber-500/15 dark:text-amber-400",
+      spark: [0, 0, 0, 0, 0, imagesFound],
     },
     {
       label: "Đã lưu",
       value: savedCount,
-      sub: "mục đánh dấu",
+      sub: "mục đánh dấu yêu thích",
       icon: Bookmark,
-      barColor: "from-emerald-500 to-teal-400",
-      badgeColor: "text-emerald-600 dark:text-emerald-400",
+      stroke: "#10b981",
+      tint: "bg-emerald-50 text-emerald-600 dark:bg-emerald-500/15 dark:text-emerald-400",
+      spark: [0, 0, 0, 0, Math.max(0, savedCount - 1), savedCount],
     },
   ];
-  const maxStat = Math.max(1, ...stats.map((s) => s.value));
+  const comboUsagePoints = usageSeries
+    .map((v, i) => {
+      const x = 44 + (i * 512) / Math.max(1, usageSeries.length - 1);
+      const y = 148 - (v / maxUsers) * 116;
+      return `${x},${y}`;
+    })
+    .join(" ");
 
   const cards = [
     {
@@ -169,71 +179,81 @@ export default function HomeView({
         </div>
       </div>
 
-      {/* Vertical Column Bar Chart + Hide/Show toggle */}
+      {/* KPI Stat Cards (avoids scale disparity) + Hide/Show toggle */}
       <div>
         {showStats && (
-          <div className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-sm dark:border-slate-800 dark:bg-slate-900">
-            <div className="mb-6 flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h2 className="text-base font-bold text-slate-900 dark:text-white">
-                  Biểu đồ thống kê tổng quan
-                </h2>
-                <p className="text-xs text-slate-500 dark:text-slate-400">
-                  So sánh nhanh quy mô dataset, ảnh đã quét và các vấn đề phát hiện
-                </p>
-              </div>
-              <span className="rounded-full bg-orange-50 px-3 py-1 text-[11px] font-bold text-orange-700 dark:bg-orange-500/15 dark:text-orange-300">
-                Biểu đồ cột
-              </span>
-            </div>
-
-            <div className="relative pt-4">
-              {/* Subtle horizontal grid lines */}
-              <div className="pointer-events-none absolute inset-x-0 bottom-14 top-4 flex flex-col justify-between">
-                {[0, 1, 2, 3].map((idx) => (
-                  <div
-                    key={idx}
-                    className="h-px w-full border-t border-dashed border-slate-200 dark:border-slate-800"
-                  />
-                ))}
-              </div>
-
-              <div className="relative grid grid-cols-3 items-end gap-4 sm:gap-8">
-                {stats.map(({ label, value, sub, icon: Icon, barColor, badgeColor }) => {
-                  const pct = value > 0 ? Math.max(12, Math.round((value / maxStat) * 100)) : 4;
-                  return (
-                    <div
-                      key={label}
-                      className="group flex flex-col items-center text-center"
-                      title={`${label}: ${value} ${sub}`}
-                    >
-                      <span className={`mb-2 text-sm font-extrabold sm:text-base ${badgeColor}`}>
+          <div className="grid gap-4 md:grid-cols-3">
+            {stats.map(({ label, value, sub, icon: Icon, stroke, tint, spark }) => {
+              const sMax = Math.max(1, ...spark);
+              const pts = spark
+                .map((v, i) => `${(i * 100) / (spark.length - 1)},${26 - (v / sMax) * 20}`)
+                .join(" ");
+              return (
+                <div
+                  key={label}
+                  className="flex flex-col justify-between rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm transition hover:-translate-y-0.5 hover:border-orange-300 hover:shadow-md dark:border-slate-800 dark:bg-slate-900"
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div>
+                      <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                        {label}
+                      </p>
+                      <p className="mt-1.5 text-3xl font-extrabold tracking-tight text-slate-900 dark:text-white">
                         {value.toLocaleString("vi-VN")}
-                      </span>
-                      <div className="flex h-44 w-full max-w-[72px] items-end justify-center">
-                        <div
-                          className={`w-full rounded-t-xl bg-gradient-to-t ${barColor} shadow-sm transition-all duration-700 ease-out group-hover:scale-x-105 group-hover:brightness-110`}
-                          style={{ height: `${pct}%` }}
-                        />
-                      </div>
-                      <div className="mt-3 flex flex-col items-center gap-1">
-                        <span className="flex h-7 w-7 items-center justify-center rounded-full border border-orange-200 bg-orange-50 text-orange-600 dark:border-orange-500/30 dark:bg-orange-500/15 dark:text-orange-300">
-                          <Icon className="h-3.5 w-3.5" />
-                        </span>
-                        <span className="text-[11px] font-bold text-slate-800 dark:text-slate-100 sm:text-xs">
-                          {label}
-                        </span>
-                        <span className="hidden text-[10px] text-slate-400 sm:inline">{sub}</span>
-                      </div>
+                      </p>
+                      <p className="mt-1 text-[11px] text-slate-400">{sub}</p>
                     </div>
-                  );
-                })}
-              </div>
-            </div>
+                    <span
+                      className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${tint}`}
+                    >
+                      <Icon className="h-5 w-5" />
+                    </span>
+                  </div>
+                  <svg viewBox="0 0 100 30" className="mt-4 h-7 w-full overflow-visible">
+                    <polyline
+                      points={pts}
+                      fill="none"
+                      stroke={stroke}
+                      strokeWidth="2.2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  </svg>
+                </div>
+              );
+            })}
           </div>
         )}
 
-        <div className="mt-4 flex justify-end border-b border-slate-200 pb-2 dark:border-slate-800">
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2 dark:border-slate-800">
+          {showStats ? (
+            <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5 text-[11px] font-bold dark:border-slate-700 dark:bg-slate-900">
+              <button
+                type="button"
+                onClick={() => setChartMode("split")}
+                className={`rounded-md px-2.5 py-1 transition ${
+                  chartMode === "split"
+                    ? "bg-orange-600 text-white"
+                    : "text-slate-500 hover:text-slate-800 dark:text-slate-300"
+                }`}
+              >
+                Tách đôi
+              </button>
+              <button
+                type="button"
+                onClick={() => setChartMode("combo")}
+                className={`rounded-md px-2.5 py-1 transition ${
+                  chartMode === "combo"
+                    ? "bg-orange-600 text-white"
+                    : "text-slate-500 hover:text-slate-800 dark:text-slate-300"
+                }`}
+              >
+                Combo Chart
+              </button>
+            </div>
+          ) : (
+            <span />
+          )}
           <button
             type="button"
             onClick={() => setShowStats((v) => !v)}
@@ -243,8 +263,112 @@ export default function HomeView({
           </button>
         </div>
 
-        {/* Viewer & Usage charts */}
-        {showStats && (
+        {/* Viewer & Usage charts (Split OR Dual-Axis Combo) */}
+        {showStats && chartMode === "combo" && (
+          <div className="mt-5 rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                  Phễu chuyển đổi theo tuần: Xem → Sử dụng dataset
+                </h3>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Cột cam nhạt: Lượt xem (trục trái) · Đường cam đậm: Lượt sử dụng (trục phải)
+                </p>
+              </div>
+              <div className="flex items-center gap-4 text-xs font-bold">
+                <span className="inline-flex items-center gap-1.5 text-amber-600 dark:text-amber-400">
+                  <span className="h-2.5 w-2.5 rounded-sm bg-amber-300" />
+                  Xem: {totalViewers.toLocaleString("vi-VN")}
+                </span>
+                <span className="inline-flex items-center gap-1.5 text-orange-600 dark:text-orange-400">
+                  <span className="h-1 w-3.5 rounded-full bg-orange-600" />
+                  Dùng: {totalUsers.toLocaleString("vi-VN")}
+                </span>
+              </div>
+            </div>
+
+            <svg viewBox="0 0 600 176" className="h-48 w-full overflow-visible">
+              {[32, 70, 108, 148].map((y) => (
+                <line
+                  key={y}
+                  x1="36"
+                  y1={y}
+                  x2="564"
+                  y2={y}
+                  stroke="currentColor"
+                  strokeDasharray="3 3"
+                  className="text-slate-200 dark:text-slate-800"
+                />
+              ))}
+              {/* Dual Y-axis labels */}
+              <text x="30" y="36" textAnchor="end" className="fill-amber-600 text-[10px] font-semibold">
+                {maxViews}
+              </text>
+              <text x="30" y="151" textAnchor="end" className="fill-slate-400 text-[10px]">
+                0
+              </text>
+              <text x="570" y="36" textAnchor="start" className="fill-orange-600 text-[10px] font-semibold">
+                {maxUsers}
+              </text>
+              <text x="570" y="151" textAnchor="start" className="fill-slate-400 text-[10px]">
+                0
+              </text>
+
+              {/* Columns: Views */}
+              {viewSeries.map((v, i) => {
+                const cx = 44 + (i * 512) / Math.max(1, viewSeries.length - 1);
+                const h = v > 0 ? Math.max(6, (v / maxViews) * 116) : 4;
+                return (
+                  <g key={`bar-${seriesLabels[i]}`}>
+                    <rect
+                      x={cx - 14}
+                      y={148 - h}
+                      width="28"
+                      height={h}
+                      rx="6"
+                      className="fill-amber-300/80 dark:fill-amber-400/50"
+                    />
+                    <text
+                      x={cx}
+                      y="168"
+                      textAnchor="middle"
+                      className="fill-slate-400 text-[10px] font-medium"
+                    >
+                      {seriesLabels[i]}
+                    </text>
+                  </g>
+                );
+              })}
+
+              {/* Line: Usage */}
+              <polyline
+                points={comboUsagePoints}
+                fill="none"
+                stroke="#ea580c"
+                strokeWidth="2.5"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+              {usageSeries.map((v, i) => {
+                const cx = 44 + (i * 512) / Math.max(1, usageSeries.length - 1);
+                const cy = 148 - (v / maxUsers) * 116;
+                return (
+                  <circle
+                    key={`dot-${seriesLabels[i]}`}
+                    cx={cx}
+                    cy={cy}
+                    r="3.5"
+                    fill="#fff"
+                    stroke="#ea580c"
+                    strokeWidth="2"
+                  />
+                );
+              })}
+            </svg>
+          </div>
+        )}
+
+        {showStats && chartMode === "split" && (
           <div className="mt-5 grid gap-5 md:grid-cols-2">
             {/* Total dataset viewers (Area / Line chart) */}
             <div className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
