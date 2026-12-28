@@ -676,7 +676,6 @@ export default function App() {
             setTab("scan");
             setScanMenuOpen(true);
           }}
-          onLogout={handleLogout}
         />
       );
     }
@@ -826,7 +825,7 @@ export default function App() {
                 <option value="zh">中文</option>
               </select>
             </div>
-            <div className="flex items-center justify-between gap-4">
+            <div className="flex items-center justify-between gap-4 border-b border-slate-100 pb-4 dark:border-slate-800">
               <div>
                 <p className="text-sm font-bold text-slate-800 dark:text-slate-100">Mặc định Dry-run (an toàn)</p>
                 <p className="text-xs text-slate-500 dark:text-slate-400">Chỉ báo cáo kết quả, không di chuyển file cho tới khi xác nhận.</p>
@@ -838,6 +837,24 @@ export default function App() {
                 className="h-5 w-5 accent-orange-600"
               />
             </div>
+            {authUser && (
+              <div className="flex items-center justify-between gap-4 pt-1">
+                <div>
+                  <p className="text-sm font-bold text-slate-800 dark:text-slate-100">Tài khoản đang đăng nhập</p>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    {authUser.display_name} (@{authUser.username})
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleLogout}
+                  className="inline-flex items-center gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-2 text-xs font-bold text-red-700 transition hover:bg-red-100 dark:border-red-500/30 dark:bg-red-500/15 dark:text-red-300"
+                >
+                  <LogOut className="h-4 w-4" />
+                  Đăng xuất
+                </button>
+              </div>
+            )}
           </div>
         </div>
       );
@@ -904,12 +921,6 @@ export default function App() {
             })
           }
           onOpenCommunity={() => setSection("community")}
-          onOpenDataset={() =>
-            requireAuth(() => {
-              setSection("dataset");
-              setTab("stats");
-            })
-          }
         />
       );
     }
@@ -1539,15 +1550,6 @@ export default function App() {
                   className="rounded-full bg-orange-50 px-3 py-1.5 text-xs font-bold text-orange-700 transition hover:bg-orange-100 dark:bg-orange-500/15 dark:text-orange-300"
                 >
                   {authUser.display_name}
-                </button>
-                <button
-                  type="button"
-                  onClick={handleLogout}
-                  title="Đăng xuất"
-                  aria-label="Đăng xuất"
-                  className="rounded-xl p-2 text-slate-600 transition hover:bg-red-50 hover:text-red-600 dark:text-slate-300 dark:hover:bg-red-500/10"
-                >
-                  <LogOut className="h-4 w-4" />
                 </button>
               </div>
             ) : (

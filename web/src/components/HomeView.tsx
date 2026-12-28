@@ -21,7 +21,6 @@ interface HomeViewProps {
   onStartDeviceUpload: () => void;
   onStartDriveUpload: () => void;
   onOpenCommunity: () => void;
-  onOpenDataset: () => void;
 }
 
 const WEEK_DAYS = ["M", "T", "W", "T", "F", "S", "S"];
@@ -33,7 +32,6 @@ export default function HomeView({
   onStartDeviceUpload,
   onStartDriveUpload,
   onOpenCommunity,
-  onOpenDataset,
 }: HomeViewProps) {
   const [showStats, setShowStats] = useState(true);
   const [showSuggestions, setShowSuggestions] = useState(true);
@@ -41,17 +39,6 @@ export default function HomeView({
   const imagesFound = report?.images_found ?? 0;
   const dupGroups = report?.duplicate_groups ?? 0;
   const conflicts = report?.label_conflicts ?? 0;
-  const toQuarantine = report?.to_quarantine ?? 0;
-
-  // Clean ratio shown inside the Kaggle-style circular ring
-  const cleanPct =
-    imagesFound > 0
-      ? Math.max(0, Math.min(100, Math.round(((imagesFound - toQuarantine) / imagesFound) * 100)))
-      : 0;
-
-  const ringRadius = 40;
-  const ringCircumference = 2 * Math.PI * ringRadius;
-  const ringOffset = ringCircumference * (1 - cleanPct / 100);
 
   const stats = [
     {
@@ -148,51 +135,6 @@ export default function HomeView({
               {recentCount > 0 ? "lần quét gần nhất" : "Bắt đầu hôm nay"}
             </span>
           </div>
-
-          {/* Circular Tier / Clean progress ring */}
-          <button
-            type="button"
-            onClick={onOpenDataset}
-            className="group flex flex-col items-center text-center"
-            title="Xem chi tiết Dataset"
-          >
-            <span className="mb-2 text-xs font-bold text-slate-700 dark:text-slate-300">
-              Độ sạch dataset
-            </span>
-            <div className="relative flex h-24 w-24 items-center justify-center">
-              <svg className="h-24 w-24 -rotate-90" viewBox="0 0 96 96">
-                <circle
-                  cx="48"
-                  cy="48"
-                  r={ringRadius}
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="6"
-                  className="text-slate-200 dark:text-slate-700"
-                />
-                <circle
-                  cx="48"
-                  cy="48"
-                  r={ringRadius}
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="6"
-                  strokeLinecap="round"
-                  strokeDasharray={ringCircumference}
-                  strokeDashoffset={ringOffset}
-                  className="text-orange-500 transition-all duration-700"
-                />
-              </svg>
-              <div className="absolute flex flex-col items-center">
-                <span className="text-lg font-extrabold text-slate-900 dark:text-white">
-                  {cleanPct}%
-                </span>
-                <span className="text-[10px] text-slate-500 underline decoration-slate-400 underline-offset-2 group-hover:text-orange-600 dark:text-slate-400">
-                  {report ? "ảnh giữ lại" : "chưa quét"}
-                </span>
-              </div>
-            </div>
-          </button>
 
           {/* Mini dot activity grid */}
           <div className="flex flex-col items-center text-center">

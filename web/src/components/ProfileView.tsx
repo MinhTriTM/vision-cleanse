@@ -9,7 +9,6 @@ import {
   HeartHandshake,
   Link2,
   Loader2,
-  LogOut,
   Mail,
   MapPin,
   ShieldCheck,
@@ -26,7 +25,6 @@ interface ProfileViewProps {
   savedCount: number;
   onOpenDataset: () => void;
   onOpenUpload: () => void;
-  onLogout: () => void;
 }
 
 const MONTHS = ["Th1", "Th2", "Th3", "Th4", "Th5", "Th6", "Th7", "Th8", "Th9", "Th10", "Th11", "Th12"];
@@ -57,7 +55,6 @@ export default function ProfileView({
   savedCount,
   onOpenDataset,
   onOpenUpload,
-  onLogout,
 }: ProfileViewProps) {
   const [editing, setEditing] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -216,23 +213,13 @@ export default function ProfileView({
             <p className="text-sm leading-relaxed text-slate-700 dark:text-slate-300">
               {bio || "Chưa có giới thiệu ngắn."}
             </p>
-            <div className="flex gap-2">
-              <button
-                type="button"
-                onClick={() => setEditing(true)}
-                className="flex-1 rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-800 shadow-xs transition hover:border-orange-300 hover:bg-orange-50 hover:text-orange-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:hover:bg-slate-800"
-              >
-                Chỉnh sửa hồ sơ
-              </button>
-              <button
-                type="button"
-                onClick={onLogout}
-                title="Đăng xuất"
-                className="inline-flex items-center justify-center rounded-xl border border-red-200 bg-white px-3 py-2 text-sm font-semibold text-red-600 transition hover:bg-red-50 dark:border-red-500/30 dark:bg-slate-900 dark:text-red-400"
-              >
-                <LogOut className="h-4 w-4" />
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={() => setEditing(true)}
+              className="w-full rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-800 shadow-xs transition hover:border-orange-300 hover:bg-orange-50 hover:text-orange-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:hover:bg-slate-800"
+            >
+              Chỉnh sửa hồ sơ
+            </button>
           </>
         )}
 
