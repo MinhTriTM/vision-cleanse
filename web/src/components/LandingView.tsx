@@ -72,18 +72,23 @@ function Interactive3DBackground() {
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
 
-    const spacing = 46;
-    const radius = 210;
+    const linkDist = 145;
+    const mouseRadius = 210;
     let width = window.innerWidth;
     let height = window.innerHeight;
     let dpr = Math.min(window.devicePixelRatio || 1, 2);
-    let cols = 0;
-    let rows = 0;
 
-    type Node = { bx: number; by: number; x: number; y: number; z: number; energy: number };
-    let nodes: Node[] = [];
+    type Neuron = {
+      x: number;
+      y: number;
+      vx: number;
+      vy: number;
+      r: number;
+      energy: number;
+    };
+    let neurons: Neuron[] = [];
 
-    const buildGrid = () => {
+    const buildNetwork = () => {
       width = window.innerWidth;
       height = window.innerHeight;
       dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -93,19 +98,21 @@ function Interactive3DBackground() {
       canvas.style.height = `${height}px`;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-      cols = Math.ceil(width / spacing) + 2;
-      rows = Math.ceil(height / spacing) + 2;
-      nodes = [];
-      for (let r = 0; r < rows; r++) {
-        for (let c = 0; c < cols; c++) {
-          const bx = (c - 0.5) * spacing;
-          const by = (r - 0.5) * spacing;
-          nodes.push({ bx, by, x: bx, y: by, z: 0, energy: 0 });
-        }
+      const count = Math.min(95, Math.max(40, Math.floor((width * height) / 16000)));
+      neurons = [];
+      for (let i = 0; i < count; i++) {
+        neurons.push({
+          x: Math.random() * width,
+          y: Math.random() * height,
+          vx: (Math.random() - 0.5) * 0.45,
+          vy: (Math.random() - 0.5) * 0.45,
+          r: 2 + Math.random() * 1.8,
+          energy: 0,
+        });
       }
     };
 
-    buildGrid();
+    buildNetwork();
 
     const mouse = { x: -9999, y: -9999, active: false };
     const onMove = (e: MouseEvent) => {
@@ -118,76 +125,87 @@ function Interactive3DBackground() {
     };
 
     window.addEventListener("mousemove", onMove, { passive: true });
-    document.removeEventListener("mouseleave", onLeave);
     document.addEventListener("mouseleave", onLeave);
-    window.addEventListener("resize", buildGrid);
-
-    const drawSegment = (a: Node, b: Node) => {
-      const e = Math.max(a.energy, b.energy);
-      ctx.beginPath();
-      ctx.moveTo(a.x, a.y);
-      ctx.lineTo(b.x, b.y);
-      if (e > 0.03) {
-        const g = Math.round(145 - e * 40);
-        const bl = Math.round(45 + e * 50);
-        ctx.strokeStyle = `rgba(249, ${g}, ${bl}, ${0.22 + e * 0.68})`;
-        ctx.lineWidth = 0.8 + e * 1.4;
-      } else {
-        ctx.strokeStyle = "rgba(148, 163, 184, 0.16)";
-        ctx.lineWidth = 0.7;
-      }
-      ctx.stroke();
-    };
+    window.addEventListener("resize", buildNetwork);
 
     let rafId = 0;
     const tick = () => {
       ctx.clearRect(0, 0, width, height);
 
-      for (const n of nodes) {
-        let tx = n.bx;
-        let ty = n.by;
-        let tz = 0;
-        let tEnergy = 0;
+      // Update neuron positions and mouse activation energy
+      for (const n of neurons) {
+        n.x += n.vx;
+        n.y += n.vy;
+        if (n.x < 0 || n.x > width) n.vx *= -1;
+        if (n.y < 0 || n.y > height) n.vy *= -1;
 
+        let targetEnergy = 0;
         if (mouse.active) {
-          const dx = n.bx - mouse.x;
-          const dy = n.by - mouse.y;
+          const dist = Math.hypot(n.x - mouse.x, n.y - mouse.y);
+          if (dist < mouseRadius) {
+            const p = 1 - dist / mouseRadius;
+            targetEnergy = p * p * (3 - 2 * p);
+          }
+        }
+        // Smooth fade back to resting state when cursor leaves
+        n.energy += (targetEnergy - n.energy) * 0.12;
+      }
+
+      // Draw synapses between nearby neurons
+      for (let i = 0; i < neurons.length; i++) {
+        const a = neurons[i];
+        for (let j = i + 1; j < neurons.length; j++) {
+          const b = neurons[j];
+          const dx = a.x - b.x;
+          const dy = a.y - b.y;
           const dist = Math.hypot(dx, dy);
-          if (dist < radius && dist > 0.001) {
-            const p = 1 - dist / radius;
-            const eased = p * p * (3 - 2 * p);
-            const push = eased * 24;
-            tx = n.bx + (dx / dist) * push;
-            ty = n.by + (dy / dist) * push - eased * 14; // upward 3D mesh lift
-            tz = eased;
-            tEnergy = eased;
+          if (dist < linkDist) {
+            const fade = 1 - dist / linkDist;
+            const e = Math.max(a.energy, b.energy);
+            ctx.beginPath();
+            ctx.moveTo(a.x, a.y);
+            ctx.lineTo(b.x, b.y);
+            if (e > 0.04) {
+              const g = Math.round(145 - e * 40);
+              ctx.strokeStyle = `rgba(249, ${g}, 42, ${fade * (0.2 + e * 0.65)})`;
+              ctx.lineWidth = 0.7 + e * 1.25;
+            } else {
+              ctx.strokeStyle = `rgba(148, 163, 184, ${fade * 0.22})`;
+              ctx.lineWidth = 0.7;
+            }
+            ctx.stroke();
           }
         }
 
-        // Smooth elastic return when cursor moves away
-        n.x += (tx - n.x) * 0.14;
-        n.y += (ty - n.y) * 0.14;
-        n.z += (tz - n.z) * 0.14;
-        n.energy += (tEnergy - n.energy) * 0.12;
-      }
-
-      // Draw 3D wireframe mesh lines underneath cursor
-      for (let r = 0; r < rows; r++) {
-        for (let c = 0; c < cols; c++) {
-          const idx = r * cols + c;
-          const n = nodes[idx];
-          if (c + 1 < cols) drawSegment(n, nodes[idx + 1]);
-          if (r + 1 < rows) drawSegment(n, nodes[idx + cols]);
+        // Direct neural links toward the cursor when hovered
+        if (mouse.active && a.energy > 0.05) {
+          ctx.beginPath();
+          ctx.moveTo(a.x, a.y);
+          ctx.lineTo(mouse.x, mouse.y);
+          ctx.strokeStyle = `rgba(234, 88, 12, ${a.energy * 0.45})`;
+          ctx.lineWidth = 0.6 + a.energy * 1.1;
+          ctx.stroke();
         }
       }
 
-      // Subtle glowing vertex joints around elevated area
-      for (const n of nodes) {
-        if (n.energy > 0.08) {
-          const rad = 1.6 + n.energy * 2.6;
+      // Draw neuron nodes (glowing orange when energized, calm slate at rest)
+      for (const n of neurons) {
+        const rad = n.r * (1 + n.energy * 1.1);
+        if (n.energy > 0.05) {
+          // Outer soft glow halo
+          ctx.beginPath();
+          ctx.arc(n.x, n.y, rad * 2.1, 0, Math.PI * 2);
+          ctx.fillStyle = `rgba(249, 115, 22, ${n.energy * 0.16})`;
+          ctx.fill();
+
           ctx.beginPath();
           ctx.arc(n.x, n.y, rad, 0, Math.PI * 2);
-          ctx.fillStyle = `rgba(234, 88, 12, ${0.28 + n.energy * 0.65})`;
+          ctx.fillStyle = `rgba(234, 88, 12, ${0.45 + n.energy * 0.5})`;
+          ctx.fill();
+        } else {
+          ctx.beginPath();
+          ctx.arc(n.x, n.y, rad, 0, Math.PI * 2);
+          ctx.fillStyle = "rgba(148, 163, 184, 0.35)";
           ctx.fill();
         }
       }
@@ -200,7 +218,7 @@ function Interactive3DBackground() {
       window.cancelAnimationFrame(rafId);
       window.removeEventListener("mousemove", onMove);
       document.removeEventListener("mouseleave", onLeave);
-      window.removeEventListener("resize", buildGrid);
+      window.removeEventListener("resize", buildNetwork);
     };
   }, []);
 
