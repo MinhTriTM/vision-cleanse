@@ -123,6 +123,10 @@ export default function HomeView({
       {/* Hero row: greeting + 3 Kaggle-style metric widgets */}
       <div className="flex flex-col justify-between gap-6 lg:flex-row lg:items-center">
         <div>
+          <div className="mb-2 inline-flex items-center gap-2 rounded-full border border-orange-200/80 bg-orange-50 px-3 py-1 text-xs font-bold text-orange-700 dark:border-orange-500/30 dark:bg-orange-500/15 dark:text-orange-300">
+            <img src="/logo.png" alt="VisionCleanse" className="h-4 w-4 rounded-sm object-contain" />
+            <span>VisionCleanse Workspace</span>
+          </div>
           <h1 className="text-3xl font-extrabold tracking-tight text-slate-900 dark:text-white sm:text-4xl">
             Chào mừng trở lại!
           </h1>

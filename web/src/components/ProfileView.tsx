@@ -149,10 +149,10 @@ export default function ProfileView({
             {loading ? <Loader2 className="h-12 w-12 animate-spin" /> : initials}
           </div>
           <span
-            title="Đang hoạt động"
-            className="absolute bottom-5 right-3 flex h-10 w-10 items-center justify-center rounded-full border-2 border-white bg-orange-600 text-white shadow-md dark:border-slate-950"
+            title="Thành viên VisionCleanse"
+            className="absolute bottom-4 right-2 flex h-11 w-11 items-center justify-center overflow-hidden rounded-full border-2 border-orange-200 bg-white shadow-md dark:border-slate-800 dark:bg-slate-900"
           >
-            <Sparkles className="h-4 w-4" />
+            <img src="/logo.png" alt="VisionCleanse" className="h-8 w-8 object-contain" />
           </span>
         </div>
 

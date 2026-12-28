@@ -26,8 +26,6 @@ import {
   RotateCcw,
   Search,
   Settings,
-  ShieldCheck,
-  Sparkles,
   Sun,
   UploadCloud,
   User,
@@ -352,9 +350,11 @@ export default function App() {
 
   const emptyState = (title: string, subtitle: string) => (
     <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-slate-300 bg-white px-6 py-16 text-center shadow-sm dark:border-slate-700 dark:bg-slate-900">
-      <div className="mb-4 rounded-2xl bg-orange-50 p-4 text-orange-600 dark:bg-orange-500/15 dark:text-orange-400">
-        <Sparkles className="h-8 w-8" />
-      </div>
+      <img
+        src="/logo.png"
+        alt="VisionCleanse"
+        className="mb-4 h-14 w-14 rounded-2xl object-contain opacity-90 shadow-xs"
+      />
       <h3 className="text-lg font-bold text-slate-800 dark:text-slate-100">{title}</h3>
       <p className="mt-1 max-w-md text-sm text-slate-500 dark:text-slate-400">{subtitle}</p>
       <div className="mt-6 flex flex-wrap justify-center gap-3">
@@ -1390,8 +1390,9 @@ export default function App() {
 
   if (authChecking) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-[#F6F7F9] text-sm font-semibold text-slate-500">
-        Đang kiểm tra phiên đăng nhập...
+      <div className="flex min-h-screen flex-col items-center justify-center gap-3 bg-[#F6F7F9] text-sm font-semibold text-slate-500">
+        <img src="/logo.png" alt="VisionCleanse" className="h-12 w-12 animate-pulse rounded-2xl object-contain" />
+        <span>Đang kiểm tra phiên đăng nhập...</span>
       </div>
     );
   }
@@ -1770,8 +1771,9 @@ export default function App() {
             {sidebarOpen && (
               authUser ? (
                 <div className="mt-auto rounded-2xl border border-slate-100 bg-slate-50 p-3.5 text-xs text-slate-600 dark:border-slate-800 dark:bg-slate-800/50 dark:text-slate-400">
-                  <div className="mb-1 flex items-center gap-1.5 font-bold text-slate-700 dark:text-slate-200">
-                    <ShieldCheck className="h-4 w-4 text-emerald-600" /> An toàn mặc định
+                  <div className="mb-1.5 flex items-center gap-2 font-bold text-slate-700 dark:text-slate-200">
+                    <img src="/logo.png" alt="VisionCleanse" className="h-4 w-4 rounded-sm object-contain" />
+                    <span>VisionCleanse</span>
                   </div>
                   Luôn chạy Dry-run trước. Khi Apply, file trùng được chuyển vào quarantine kèm manifest.json.
                 </div>

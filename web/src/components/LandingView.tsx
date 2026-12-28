@@ -186,7 +186,10 @@ export default function LandingView({ onLogin, onRegister }: LandingViewProps) {
 
           <div className="grid min-h-[300px] md:grid-cols-[200px_1fr]">
             <div className="hidden border-r border-slate-100 bg-slate-50/50 p-4 text-left text-xs md:block">
-              <div className="mb-3 font-bold text-orange-600">VisionCleanse</div>
+              <div className="mb-3 flex items-center gap-2 font-bold text-orange-600">
+                <img src="/logo.png" alt="VisionCleanse" className="h-5 w-5 rounded-md object-contain" />
+                <span>VisionCleanse</span>
+              </div>
               <div className="space-y-1.5 text-slate-600">
                 <div className="rounded-lg bg-orange-50 px-2.5 py-1.5 font-semibold text-orange-700">
                   Upload dataset
@@ -279,7 +282,12 @@ export default function LandingView({ onLogin, onRegister }: LandingViewProps) {
             </button>
           </div>
 
-          <div className="flex min-h-[260px] flex-col items-center justify-center rounded-2xl border border-slate-200 bg-white p-8 shadow-sm">
+          <div className="relative flex min-h-[260px] flex-col items-center justify-center rounded-2xl border border-slate-200 bg-white p-8 shadow-sm">
+            <img
+              src="/logo.png"
+              alt="VisionCleanse"
+              className="pointer-events-none absolute right-4 top-4 h-7 w-7 rounded-md object-contain opacity-75"
+            />
             <div className="mb-4 flex h-16 w-16 items-center justify-center rounded-2xl bg-gradient-to-br from-orange-500 to-amber-400 text-white shadow-md">
               <CurrentWfIcon className="h-8 w-8" />
             </div>
@@ -437,8 +445,12 @@ export default function LandingView({ onLogin, onRegister }: LandingViewProps) {
           </div>
         </div>
 
-        <div className="mx-auto max-w-6xl border-t border-slate-800 pt-6 text-xs text-slate-500">
-          © 2026 VisionCleanse. Mã nguồn mở MIT — Làm sạch dataset Computer Vision.
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 border-t border-slate-800 pt-6 text-xs text-slate-500">
+          <div className="flex items-center gap-2.5">
+            <img src="/logo.png" alt="VisionCleanse" className="h-7 w-7 rounded-lg object-contain" />
+            <span>© 2026 VisionCleanse. Mã nguồn mở MIT — Làm sạch dataset Computer Vision.</span>
+          </div>
+          <span className="text-[11px] text-slate-600">Powered by VisionCleanse</span>
         </div>
 
         <div className="mx-auto mt-6 max-w-7xl select-none text-center text-[13vw] font-black leading-[0.82] tracking-tighter text-slate-900 sm:text-[11vw]">
