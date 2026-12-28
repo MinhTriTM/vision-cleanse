@@ -753,15 +753,19 @@ export default function LandingView({
         </ScrollReveal>
 
         <ScrollReveal delay={140}>
-        <div className="mt-12 overflow-hidden">
-          <div className="animate-marquee gap-4">
-            {[...INTEGRATIONS, ...INTEGRATIONS].map((name, i) => (
-              <div
-                key={`${name}-${i}`}
-                className="flex shrink-0 cursor-default items-center gap-2.5 rounded-2xl border border-slate-200 bg-white px-7 py-4 text-sm font-bold text-slate-800 shadow-xs transition duration-200 hover:-translate-y-1 hover:border-orange-300 hover:text-orange-600 hover:shadow-md hover:shadow-orange-100/80"
-              >
-                <Database className="h-4 w-4 text-orange-600" />
-                <span>{name}</span>
+        <div className="mt-12 overflow-hidden [mask-image:linear-gradient(to_right,transparent,black_8%,black_92%,transparent)]">
+          <div className="animate-marquee flex w-max">
+            {[0, 1].map((copy) => (
+              <div key={copy} aria-hidden={copy === 1} className="flex shrink-0 gap-4 pr-4">
+                {[...INTEGRATIONS, ...INTEGRATIONS].map((name, i) => (
+                  <div
+                    key={`${copy}-${name}-${i}`}
+                    className="flex shrink-0 cursor-default items-center gap-2.5 rounded-2xl border border-slate-200 bg-white px-7 py-4 text-sm font-bold text-slate-800 shadow-xs transition duration-200 hover:-translate-y-1 hover:border-orange-300 hover:text-orange-600 hover:shadow-md hover:shadow-orange-100/80"
+                  >
+                    <Database className="h-4 w-4 text-orange-600" />
+                    <span>{name}</span>
+                  </div>
+                ))}
               </div>
             ))}
           </div>
