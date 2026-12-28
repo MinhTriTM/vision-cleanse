@@ -190,6 +190,19 @@ export interface UpdateProfileRequest {
   email: string;
 }
 
+export interface AuthUser {
+  id: string;
+  username: string;
+  email: string;
+  display_name: string;
+  role: string;
+}
+
+export interface AuthResponse {
+  token: string;
+  user: AuthUser;
+}
+
 export interface ManifestEntry {
   image?: string;
   quarantined_to?: string;

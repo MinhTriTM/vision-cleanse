@@ -81,48 +81,10 @@ CREATE INDEX IF NOT EXISTS idx_users_status         ON users(status);
 CREATE INDEX IF NOT EXISTS idx_user_sessions_user   ON user_sessions(user_id);
 CREATE INDEX IF NOT EXISTS idx_scan_history_user    ON scan_history(user_id, created_at DESC);
 
--- =====================================================================
--- Dữ liệu mẫu (password_hash chỉ là placeholder, thay bằng hash thật khi tích hợp auth)
--- =====================================================================
-
-INSERT OR IGNORE INTO users (
-    id, username, email, password_hash, display_name, bio, organization, role, status, login_streak, longest_streak
-) VALUES
-(
-    'local',
-    'vision_user',
-    'user@visioncleanse.local',
-    'REPLACE_WITH_ARGON2_OR_BCRYPT_HASH',
-    'Người dùng VisionCleanse',
-    'Làm sạch & kiểm tra chất lượng dataset Computer Vision.',
-    'Xử lý ảnh',
-    'user',
-    'active',
-    1,
-    7
-),
-(
-    'u-admin-001',
-    'admin',
-    'admin@visioncleanse.local',
-    'REPLACE_WITH_ARGON2_OR_BCRYPT_HASH',
-    'Quản trị viên',
-    'Quản lý dataset mẫu và preset cộng đồng.',
-    'VisionCleanse Team',
-    'admin',
-    'active',
-    3,
-    14
-);
-
-INSERT OR IGNORE INTO user_settings (user_id, theme, default_lang, default_dry_run) VALUES
-('local', 'light', 'vi', 1),
-('u-admin-001', 'light', 'vi', 1);
-
 -- Truy vấn mẫu: lấy profile + cài đặt của user đang hoạt động
 -- SELECT u.id, u.username, u.display_name, u.avatar_url, u.bio, u.organization,
 --        u.role, u.login_streak, u.longest_streak,
 --        s.theme, s.default_lang, s.default_dry_run, s.default_near_mode
 -- FROM users u
 -- LEFT JOIN user_settings s ON s.user_id = u.id
--- WHERE u.id = 'local' AND u.status = 'active';
+-- WHERE u.id = ? AND u.status = 'active';

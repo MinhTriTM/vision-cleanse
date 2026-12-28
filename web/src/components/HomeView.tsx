@@ -138,7 +138,7 @@ export default function HomeView({
               Phiên hoạt động
             </span>
             <span className="text-2xl font-bold text-slate-900 dark:text-white">
-              {Math.max(1, recentCount)}
+              {recentCount}
             </span>
             <span className="mt-1 text-[11px] leading-tight text-slate-500 dark:text-slate-400">
               {recentCount > 0 ? "lần quét gần nhất" : "Bắt đầu hôm nay"}

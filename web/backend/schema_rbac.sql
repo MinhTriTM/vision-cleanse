@@ -123,19 +123,8 @@ INSERT OR IGNORE INTO role_permissions (role_id, permission_code) VALUES
 INSERT OR IGNORE INTO role_permissions (role_id, permission_code)
 SELECT 'admin', code FROM permissions;
 
--- Gán vai trò cho 2 user mẫu từ schema_users.sql
-INSERT OR IGNORE INTO user_roles (user_id, role_id, assigned_by) VALUES
-('local',       'user',  'u-admin-001'),
-('u-admin-001', 'admin', 'u-admin-001');
-
--- Gán quyền truy cập mẫu trên dataset
-INSERT OR IGNORE INTO dataset_access (dataset_id, user_id, access_level, granted_by) VALUES
-('sample-vn-traffic',      'local',       'viewer', 'u-admin-001'),
-('sample-rice-leaf',       'local',       'viewer', 'u-admin-001'),
-('sample-crowdhuman-mini', 'u-admin-001', 'owner',  'u-admin-001');
-
--- Truy vấn mẫu: kiểm tra user 'local' có quyền 'quarantine:apply' không
+-- Truy vấn mẫu: kiểm tra user có quyền 'quarantine:apply' không
 -- SELECT COUNT(1) AS has_permission
 -- FROM user_roles ur
 -- JOIN role_permissions rp ON rp.role_id = ur.role_id
--- WHERE ur.user_id = 'local' AND rp.permission_code = 'quarantine:apply';
+-- WHERE ur.user_id = ? AND rp.permission_code = 'quarantine:apply';

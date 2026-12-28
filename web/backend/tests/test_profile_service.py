@@ -16,6 +16,7 @@ if str(REPO_ROOT) not in sys.path:
 
 from web.backend.application.profile_service import ProfileNotFoundError, ProfileService
 from web.backend.domain.profile import ProfileValidationError
+from web.backend.infrastructure.sqlite_auth_repo import SqliteAuthRepository
 from web.backend.infrastructure.sqlite_profile_repo import SqliteProfileRepository
 
 
@@ -25,19 +26,27 @@ class ProfileServiceTests(unittest.TestCase):
         self._db_path = Path(self._tmp.name) / "test_vc.db"
         self._repo = SqliteProfileRepository(self._db_path)
         self._service = ProfileService(self._repo)
+        self._auth = SqliteAuthRepository(self._db_path)
+        _token, user = self._auth.register(
+            username="tester",
+            email="tester@example.com",
+            password="StrongPassword123",
+            display_name="Tester",
+        )
+        self._user_id = user.id
 
     def tearDown(self) -> None:
         self._tmp.cleanup()
 
-    def test_GetProfile_ExistingLocalUser_ReturnsSeededProfileWithRelations(self) -> None:
+    def test_GetProfile_ExistingRegisteredUser_ReturnsCleanEmptyProfile(self) -> None:
         # Act
-        profile = self._service.get_profile("local")
+        profile = self._service.get_profile(self._user_id)
 
         # Assert
-        self.assertEqual(profile.user_id, "local")
-        self.assertGreaterEqual(len(profile.pinned_items), 4)
-        self.assertGreaterEqual(len(profile.achievements), 3)
-        self.assertGreaterEqual(len(profile.activity_summaries), 2)
+        self.assertEqual(profile.user_id, self._user_id)
+        self.assertEqual(profile.pinned_items, [])
+        self.assertEqual(profile.achievements, [])
+        self.assertEqual(profile.activity_summaries, [])
 
     def test_GetProfile_UnknownUser_RaisesNotFound(self) -> None:
         # Act & Assert
@@ -53,7 +62,7 @@ class ProfileServiceTests(unittest.TestCase):
 
         # Act
         updated = self._service.update_profile(
-            "local",
+            self._user_id,
             display_name=new_name,
             bio=new_bio,
             location=new_loc,
@@ -61,7 +70,7 @@ class ProfileServiceTests(unittest.TestCase):
         )
 
         # Assert (reload from a brand-new repository instance to prove DB persistence)
-        reloaded = ProfileService(SqliteProfileRepository(self._db_path)).get_profile("local")
+        reloaded = ProfileService(SqliteProfileRepository(self._db_path)).get_profile(self._user_id)
         self.assertEqual(updated.display_name, new_name)
         self.assertEqual(reloaded.display_name, new_name)
         self.assertEqual(reloaded.bio, new_bio)
@@ -72,7 +81,7 @@ class ProfileServiceTests(unittest.TestCase):
         # Act & Assert
         with self.assertRaises(ProfileValidationError):
             self._service.update_profile(
-                "local",
+                self._user_id,
                 display_name="Valid Name",
                 bio="",
                 location="",

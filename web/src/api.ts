@@ -1,4 +1,6 @@
 import type {
+  AuthResponse,
+  AuthUser,
   ManifestEntry,
   ScanRequest,
   ScanResponse,
@@ -78,13 +80,48 @@ export async function uploadDatasetZip(
   return (await res.json()) as { root: string; filename: string; files_extracted: number };
 }
 
-export function fetchProfile(userId = "local"): Promise<UserProfileRecord> {
+export function registerAccount(payload: {
+  username: string;
+  email: string;
+  password: string;
+  display_name: string;
+}): Promise<AuthResponse> {
+  return jsonRequest<AuthResponse>("/api/auth/register", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function loginAccount(payload: {
+  identifier: string;
+  password: string;
+}): Promise<AuthResponse> {
+  return jsonRequest<AuthResponse>("/api/auth/login", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function logoutAccount(token: string): Promise<{ ok: boolean }> {
+  return jsonRequest<{ ok: boolean }>("/api/auth/logout", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}` },
+  });
+}
+
+export function fetchCurrentUser(token: string): Promise<AuthUser> {
+  return jsonRequest<AuthUser>("/api/auth/me", {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+}
+
+export function fetchProfile(userId: string): Promise<UserProfileRecord> {
   return jsonRequest<UserProfileRecord>(`/api/profiles/${encodeURIComponent(userId)}`);
 }
 
 export function updateProfile(
   payload: UpdateProfileRequest,
-  userId = "local",
+  userId: string,
 ): Promise<UserProfileRecord> {
   return jsonRequest<UserProfileRecord>(`/api/profiles/${encodeURIComponent(userId)}`, {
     method: "PUT",

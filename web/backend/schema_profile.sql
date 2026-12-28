@@ -66,45 +66,6 @@ CREATE INDEX IF NOT EXISTS idx_user_skills_skill       ON user_skills(skill);
 CREATE INDEX IF NOT EXISTS idx_user_follows_followee   ON user_follows(followee_id);
 CREATE INDEX IF NOT EXISTS idx_user_activity_date      ON user_activity_daily(user_id, activity_date DESC);
 
--- =====================================================================
--- Dữ liệu mẫu
--- =====================================================================
-
-INSERT OR IGNORE INTO user_profiles (
-    user_id, full_name, headline, location, github_url, is_public,
-    followers_count, following_count, datasets_count, posts_count
-) VALUES
-(
-    'local',
-    'Người dùng VisionCleanse',
-    'Làm sạch & kiểm định chất lượng dataset Computer Vision',
-    'Việt Nam',
-    'https://github.com/diamondboyy06',
-    1, 12, 5, 2, 1
-),
-(
-    'u-admin-001',
-    'Quản trị viên VisionCleanse',
-    'Xây dựng công cụ & benchmark dedup cho thị giác máy tính',
-    'Việt Nam',
-    'https://github.com/MinhTriTM',
-    1, 48, 9, 3, 1
-);
-
-INSERT OR IGNORE INTO user_skills (user_id, skill) VALUES
-('local', 'Computer Vision'),
-('local', 'YOLO'),
-('local', 'Image Processing'),
-('u-admin-001', 'Perceptual Hash'),
-('u-admin-001', 'Dataset Curation');
-
-INSERT OR IGNORE INTO user_activity_daily (
-    user_id, activity_date, scans_count, uploads_count, posts_count, reviews_count
-) VALUES
-('local', date('now', '-2 days'), 2, 1, 0, 1),
-('local', date('now', '-1 days'), 1, 1, 1, 0),
-('local', date('now'),            3, 1, 0, 2);
-
 -- Truy vấn mẫu: lấy đầy đủ profile + skills của user
 -- SELECT u.id, u.username, u.display_name, u.avatar_url, u.bio,
 --        p.full_name, p.headline, p.location, p.github_url,
@@ -113,7 +74,7 @@ INSERT OR IGNORE INTO user_activity_daily (
 -- FROM users u
 -- LEFT JOIN user_profiles p ON p.user_id = u.id
 -- LEFT JOIN user_skills s   ON s.user_id = u.id
--- WHERE u.id = 'local'
+-- WHERE u.id = ?
 -- GROUP BY u.id;
 
 -- =====================================================================
@@ -189,27 +150,7 @@ CREATE INDEX IF NOT EXISTS idx_pinned_items_user  ON user_pinned_items(user_id, 
 CREATE INDEX IF NOT EXISTS idx_social_links_user  ON user_social_links(user_id, sort_order ASC);
 CREATE INDEX IF NOT EXISTS idx_achievements_user  ON user_achievements(user_id);
 
--- Dữ liệu mẫu mở rộng
-INSERT OR IGNORE INTO user_pinned_items (
-    id, user_id, dataset_id, title, description, visibility, forked_from, tag_label, dot_color, sort_order
-) VALUES
-('pin-1', 'local', NULL, 'vision-cleanse',
- 'Phát hiện trùng lặp (MD5, pHash, dHash) và ngăn rò rỉ train/val/test cho dataset Computer Vision.',
- 'Public', 'MinhTriTM/vision-cleanse', 'Python · YOLO', 'bg-orange-500', 1),
-('pin-2', 'local', 'sample-vn-traffic', 'vn-traffic-detection',
- 'Dataset nhận diện phương tiện giao thông đô thị VN gắn nhãn theo chuẩn YOLOv8.',
- 'Public', NULL, 'YOLO · 12.4k ảnh', 'bg-amber-500', 2),
-('pin-3', 'local', 'sample-rice-leaf', 'rice-leaf-classifier',
- 'Phân loại bệnh lá lúa kèm bảng mô tả song ngữ Việt–Anh phục vụ thực nghiệm môn Xử lý ảnh.',
- 'Public', NULL, 'Classification', 'bg-emerald-500', 3),
-('pin-4', 'local', 'sample-crowdhuman-mini', 'crowdhuman-benchmark',
- 'Tập kiểm thử mật độ người đông định dạng COCO JSON để đánh giá ngưỡng pHash/dHash.',
- 'Internal', NULL, 'COCO · JSON', 'bg-sky-500', 4);
-
-INSERT OR IGNORE INTO user_social_links (id, user_id, platform, label, url, sort_order) VALUES
-('soc-1', 'local', 'github',   'github.com/diamondboyy06', 'https://github.com/diamondboyy06', 1),
-('soc-2', 'local', 'linkedin', 'in/le-tuan-kiet-it',       'https://linkedin.com/in/le-tuan-kiet-it', 2);
-
+-- Danh mục huy hiệu chuẩn (metadata tham chiếu, không phải data ảo của user)
 INSERT OR IGNORE INTO achievements (id, title, description, icon_name, badge_color) VALUES
 ('dry-run-safe',     'Dry-run Safe',             'Hoàn thành phiên quét kiểm tra an toàn trước khi quarantine.', 'shield-check',    'from-orange-500 to-amber-400'),
 ('clean-streak',     'Clean Streak',             'Duy trì hoạt động làm sạch dataset nhiều ngày liên tiếp.',    'sparkles',        'from-amber-400 to-yellow-300'),
@@ -218,18 +159,3 @@ INSERT OR IGNORE INTO achievements (id, title, description, icon_name, badge_col
 ('community-mentor', 'Cố vấn Cộng đồng',         'Viết hướng dẫn, chia sẻ preset và hỗ trợ thành viên.',         'heart-handshake', 'from-amber-500 to-orange-400'),
 ('label-guardian',   'Người giữ chuẩn nhãn',     'Rà soát và xử lý chính xác các nhóm xung đột nhãn.',           'check-circle',    'from-emerald-500 to-teal-400'),
 ('open-source-hero', 'Cống hiến mã nguồn mở',    'Đóng góp mã nguồn, benchmark hoặc báo lỗi cho VisionCleanse.',  'git-pull-request','from-rose-500 to-orange-400');
-
-INSERT OR IGNORE INTO user_achievements (user_id, achievement_id, level_count) VALUES
-('local', 'dry-run-safe',     2),
-('local', 'clean-streak',     1),
-('local', 'contributor',      1),
-('local', 'dataset-pioneer',  1),
-('local', 'community-mentor', 1),
-('local', 'label-guardian',   3),
-('local', 'open-source-hero', 1);
-
-INSERT OR IGNORE INTO user_activity_summary (
-    user_id, year, scans_total, dedup_total, reviews_total, posts_total
-) VALUES
-('local', 2026, 80, 20, 12, 5),
-('local', 2025, 24, 9,  4,  2);

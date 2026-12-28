@@ -46,6 +46,12 @@ from web.backend.application.profile_service import (  # noqa: E402
     ProfileService,
 )
 from web.backend.domain.profile import ProfileValidationError  # noqa: E402
+from web.backend.infrastructure.sqlite_auth_repo import (  # noqa: E402
+    AuthConflictError,
+    AuthError,
+    AuthValidationError,
+    SqliteAuthRepository,
+)
 from web.backend.infrastructure.sqlite_profile_repo import SqliteProfileRepository  # noqa: E402
 
 DB_PATH = Path(
@@ -56,6 +62,7 @@ DB_PATH = Path(
 )
 _profile_repo = SqliteProfileRepository(DB_PATH)
 _profile_service = ProfileService(_profile_repo)
+_auth_repo = SqliteAuthRepository(DB_PATH)
 
 app = FastAPI(title="VisionCleanse API", version="0.3.0")
 
@@ -100,6 +107,8 @@ _rate_limiter = _SlidingWindowRateLimiter()
 
 # Route-specific limits: (max_requests, window_seconds)
 _ROUTE_LIMITS: dict[str, tuple[int, float]] = {
+    "/api/auth/login": (5, 60.0),
+    "/api/auth/register": (5, 60.0),
     "/api/upload-zip": (5, 60.0),
     "/api/scan": (10, 60.0),
     "/api/quarantine/restore": (5, 60.0),
@@ -252,6 +261,25 @@ class UpdateProfileRequest(BaseModel):
     email: str = Field(default="", max_length=160)
 
 
+class RegisterRequest(BaseModel):
+    username: str = Field(..., min_length=3, max_length=32)
+    email: str = Field(..., min_length=5, max_length=160)
+    password: str = Field(..., min_length=8, max_length=128)
+    display_name: str = Field(default="", max_length=80)
+
+
+class LoginRequest(BaseModel):
+    identifier: str = Field(..., min_length=1, max_length=160)
+    password: str = Field(..., min_length=1, max_length=128)
+
+
+def _extract_bearer(request: Request) -> str:
+    header = request.headers.get("Authorization", "")
+    if header.lower().startswith("bearer "):
+        return header[7:].strip()
+    return ""
+
+
 def _decorate_health(report: dict, lang: str = "vi") -> dict:
     """Add human-readable check labels without mutating report.json keys."""
     health = report.get("health") or {}
@@ -346,6 +374,45 @@ def api_health() -> dict[str, Any]:
         "version": "0.3.0",
         "has_report": _state["report"] is not None,
     }
+
+
+@app.post("/api/auth/register", status_code=201)
+def api_auth_register(req: RegisterRequest) -> dict[str, Any]:
+    try:
+        token, user = _auth_repo.register(
+            username=req.username,
+            email=req.email,
+            password=req.password,
+            display_name=req.display_name,
+        )
+    except AuthValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except AuthConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return {"token": token, "user": asdict(user)}
+
+
+@app.post("/api/auth/login")
+def api_auth_login(req: LoginRequest) -> dict[str, Any]:
+    try:
+        token, user = _auth_repo.login(identifier=req.identifier, password=req.password)
+    except AuthError as exc:
+        raise HTTPException(status_code=401, detail=str(exc)) from exc
+    return {"token": token, "user": asdict(user)}
+
+
+@app.post("/api/auth/logout")
+def api_auth_logout(request: Request) -> dict[str, Any]:
+    _auth_repo.logout(_extract_bearer(request))
+    return {"ok": True}
+
+
+@app.get("/api/auth/me")
+def api_auth_me(request: Request) -> dict[str, Any]:
+    user = _auth_repo.get_user_by_token(_extract_bearer(request))
+    if user is None:
+        raise HTTPException(status_code=401, detail="Phiên đăng nhập không hợp lệ hoặc đã hết hạn.")
+    return asdict(user)
 
 
 @app.get("/api/profiles/{user_id}")
