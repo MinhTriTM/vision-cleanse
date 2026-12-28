@@ -51,6 +51,7 @@ import InfiniteCommunityFeed from "./components/InfiniteCommunityFeed";
 import LandingView from "./components/LandingView";
 import ProfileView from "./components/ProfileView";
 import ScanForm from "./components/ScanForm";
+import SearchResultsView from "./components/SearchResultsView";
 import type {
   AuthResponse,
   AuthUser,
@@ -681,6 +682,22 @@ export default function App() {
   );
 
   const renderSectionPlaceholder = () => {
+    if (section === "search") {
+      return (
+        <SearchResultsView
+          query={headerSearch}
+          results={searchResults}
+          onQueryChange={setHeaderSearch}
+          onOpenUser={() => setSection("profile")}
+          onOpenDataset={(title) => {
+            setMyDatasetQuery(title);
+            setSection("dataset");
+            setDatasetView("mine");
+          }}
+        />
+      );
+    }
+
     if (section === "profile" && authUser) {
       return (
         <ProfileView
@@ -1544,7 +1561,8 @@ export default function App() {
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              setSearchOpen(true);
+              setSection("search");
+              setSearchOpen(false);
               setNotifOpen(false);
             }}
             className="relative hidden w-64 md:block xl:w-80"

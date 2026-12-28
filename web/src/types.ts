@@ -2,6 +2,7 @@ export type ScanSource = "device" | "drive" | "saved";
 
 export type SidebarSection =
   | "home"
+  | "search"
   | "profile"
   | "upload"
   | "dataset"
