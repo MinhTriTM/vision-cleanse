@@ -160,6 +160,15 @@ export function fetchCommunityDatasets(params: {
   return jsonRequest<CommunityPageResponse>(`/api/community/datasets?${qs.toString()}`);
 }
 
+export interface SearchResultResponse {
+  datasets: { id: string; title: string; format: string; author: string; version: string }[];
+  users: { id: string; username: string; display_name: string; role: string }[];
+}
+
+export function searchDatasetsAndUsers(q: string): Promise<SearchResultResponse> {
+  return jsonRequest<SearchResultResponse>(`/api/search?q=${encodeURIComponent(q.trim())}`);
+}
+
 export function imageUrl(path: string): string {
   return `/api/image?path=${encodeURIComponent(path)}`;
 }

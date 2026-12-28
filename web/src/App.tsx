@@ -40,6 +40,8 @@ import {
   logoutAccount,
   restoreManifest,
   runScan,
+  searchDatasetsAndUsers,
+  type SearchResultResponse,
 } from "./api";
 import AuthView from "./components/AuthView";
 import DatasetCard from "./components/DatasetCard";
@@ -179,7 +181,26 @@ export default function App() {
   const [scanMenuOpen, setScanMenuOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const [headerSearch, setHeaderSearch] = useState("");
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchResults, setSearchResults] = useState<SearchResultResponse>({
+    datasets: [],
+    users: [],
+  });
   const [scanSource, setScanSource] = useState<ScanSource>("device");
+
+  useEffect(() => {
+    const q = headerSearch.trim();
+    if (!q) {
+      setSearchResults({ datasets: [], users: [] });
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      searchDatasetsAndUsers(q)
+        .then((res) => setSearchResults(res))
+        .catch(() => setSearchResults({ datasets: [], users: [] }));
+    }, 200);
+    return () => window.clearTimeout(timer);
+  }, [headerSearch]);
   const [tab, setTab] = useState<TabId>("stats");
   const [defaultLang, setDefaultLang] = useState<"vi" | "en" | "zh">("vi");
   const [defaultDryRun, setDefaultDryRun] = useState(true);
@@ -1523,22 +1544,82 @@ export default function App() {
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              setDupQuery(headerSearch);
-              setDupPage(1);
-              setSection("dataset");
-              setTab("duplicates");
+              setSearchOpen(true);
               setNotifOpen(false);
             }}
-            className="relative hidden w-64 xl:w-80 md:block"
+            className="relative hidden w-64 md:block xl:w-80"
           >
             <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
             <input
               type="search"
               value={headerSearch}
-              onChange={(e) => setHeaderSearch(e.target.value)}
-              placeholder="Tìm kiếm ảnh, nhóm trùng, dataset..."
+              onFocus={() => setSearchOpen(true)}
+              onBlur={() => window.setTimeout(() => setSearchOpen(false), 180)}
+              onChange={(e) => {
+                setHeaderSearch(e.target.value);
+                setSearchOpen(true);
+              }}
+              placeholder="Tìm kiếm dataset hoặc người dùng..."
               className="w-full rounded-full border border-slate-200 bg-slate-100/80 py-2 pl-9 pr-4 text-sm text-slate-800 outline-none transition focus:border-orange-400 focus:bg-white focus:ring-2 focus:ring-orange-500/20 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:focus:bg-slate-900"
             />
+            {searchOpen && headerSearch.trim().length > 0 && (
+              <div className="absolute left-0 right-0 top-full z-50 mt-2 max-h-96 overflow-y-auto rounded-2xl border border-slate-200 bg-white p-2 shadow-xl dark:border-slate-700 dark:bg-slate-900">
+                <div className="px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                  Dataset
+                </div>
+                {searchResults.datasets.length === 0 ? (
+                  <p className="px-2 py-1.5 text-xs text-slate-400">Không tìm thấy dataset nào.</p>
+                ) : (
+                  searchResults.datasets.map((ds) => (
+                    <button
+                      key={ds.id}
+                      type="button"
+                      onMouseDown={() => {
+                        setMyDatasetQuery(ds.title);
+                        setSection("dataset");
+                        setDatasetView("mine");
+                        setSearchOpen(false);
+                      }}
+                      className="flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left text-xs transition hover:bg-orange-50 dark:hover:bg-orange-500/15"
+                    >
+                      <span className="truncate font-semibold text-slate-800 dark:text-slate-100">
+                        {ds.title}
+                      </span>
+                      <span className="shrink-0 rounded-full bg-orange-50 px-2 py-0.5 text-[10px] font-bold text-orange-700 dark:bg-orange-500/20 dark:text-orange-300">
+                        {ds.format}
+                      </span>
+                    </button>
+                  ))
+                )}
+
+                <div className="mt-2 border-t border-slate-100 px-2 pb-1 pt-2 text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:border-slate-800">
+                  Người dùng
+                </div>
+                {searchResults.users.length === 0 ? (
+                  <p className="px-2 py-1.5 text-xs text-slate-400">Không tìm thấy người dùng nào.</p>
+                ) : (
+                  searchResults.users.map((u) => (
+                    <button
+                      key={u.id}
+                      type="button"
+                      onMouseDown={() => {
+                        setSection("profile");
+                        setSearchOpen(false);
+                      }}
+                      className="flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left text-xs transition hover:bg-orange-50 dark:hover:bg-orange-500/15"
+                    >
+                      <span className="truncate font-semibold text-slate-800 dark:text-slate-100">
+                        {u.display_name}{" "}
+                        <span className="font-normal text-slate-400">@{u.username}</span>
+                      </span>
+                      <span className="shrink-0 rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold uppercase text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                        {u.role}
+                      </span>
+                    </button>
+                  ))
+                )}
+              </div>
+            )}
           </form>
 
           <div className="flex items-center gap-1.5">

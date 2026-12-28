@@ -387,6 +387,66 @@ def api_health() -> dict[str, Any]:
     }
 
 
+@app.get("/api/search")
+def api_search(
+    q: str = Query(default="", max_length=120),
+    limit: int = Query(default=6, ge=1, le=20),
+) -> dict[str, Any]:
+    """Search ONLY public datasets and active users (parameterized queries)."""
+    import contextlib
+    import sqlite3
+
+    keyword = q.strip()
+    if not keyword:
+        return {"datasets": [], "users": []}
+
+    like = f"%{keyword}%"
+    with contextlib.closing(sqlite3.connect(str(DB_PATH), timeout=10.0)) as con:
+        con.row_factory = sqlite3.Row
+        ds_rows = con.execute(
+            """
+            SELECT id, title, format, author, version
+            FROM datasets
+            WHERE title LIKE ? OR description LIKE ? OR author LIKE ?
+            ORDER BY updated_at DESC
+            LIMIT ?
+            """,
+            (like, like, like, limit),
+        ).fetchall()
+        user_rows = con.execute(
+            """
+            SELECT id, username, display_name, role
+            FROM users
+            WHERE status = 'active' AND (username LIKE ? OR display_name LIKE ?)
+            ORDER BY username ASC
+            LIMIT ?
+            """,
+            (like, like, limit),
+        ).fetchall()
+
+    return {
+        "datasets": [
+            {
+                "id": r["id"],
+                "title": r["title"],
+                "format": r["format"],
+                "author": r["author"],
+                "version": r["version"],
+            }
+            for r in ds_rows
+        ],
+        "users": [
+            {
+                "id": r["id"],
+                "username": r["username"],
+                "display_name": r["display_name"],
+                "role": r["role"],
+            }
+            for r in user_rows
+        ],
+    }
+
+
 @app.get("/api/community/datasets")
 def api_community_datasets(
     cursor: str | None = Query(default=None),
