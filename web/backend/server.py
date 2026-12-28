@@ -15,17 +15,21 @@ Security notes:
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import sys
 import tempfile
+import threading
+import time
 import uuid
 import zipfile
+from collections import defaultdict, deque
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, File, HTTPException, Query, UploadFile
+from fastapi import FastAPI, File, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
@@ -51,6 +55,81 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+# ------------------------------------------------------------------
+# Rate Limiting (sliding-window per client IP & route bucket, CWE-770)
+# ------------------------------------------------------------------
+class _SlidingWindowRateLimiter:
+    """Thread-safe in-memory rate limiter with zero external dependencies."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._hits: dict[tuple[str, str], deque[float]] = defaultdict(deque)
+
+    def check(self, key: tuple[str, str], limit: int, window_sec: float) -> tuple[bool, int]:
+        now = time.monotonic()
+        cutoff = now - window_sec
+        with self._lock:
+            bucket = self._hits[key]
+            while bucket and bucket[0] <= cutoff:
+                bucket.popleft()
+            if len(bucket) >= limit:
+                retry_after = max(1, int(window_sec - (now - bucket[0])) + 1)
+                return False, retry_after
+            bucket.append(now)
+            return True, 0
+
+
+_rate_limiter = _SlidingWindowRateLimiter()
+
+# Route-specific limits: (max_requests, window_seconds)
+_ROUTE_LIMITS: dict[str, tuple[int, float]] = {
+    "/api/upload-zip": (5, 60.0),
+    "/api/scan": (10, 60.0),
+    "/api/quarantine/restore": (5, 60.0),
+    "/api/report/load": (20, 60.0),
+    "/api/quarantine/manifest": (20, 60.0),
+}
+_DEFAULT_LIMIT: tuple[int, float] = (120, 60.0)
+
+
+@app.middleware("http")
+async def rate_limit_middleware(request: Request, call_next):
+    path = request.url.path
+    if path.startswith("/api/"):
+        client_ip = request.client.host if request.client else "unknown"
+        bucket_name = path if path in _ROUTE_LIMITS else "default"
+        limit, window_sec = _ROUTE_LIMITS.get(path, _DEFAULT_LIMIT)
+        allowed, retry_after = _rate_limiter.check((client_ip, bucket_name), limit, window_sec)
+        if not allowed:
+            return JSONResponse(
+                status_code=429,
+                content={"detail": f"Quá nhiều yêu cầu. Vui lòng thử lại sau {retry_after} giây."},
+                headers={"Retry-After": str(retry_after)},
+            )
+    return await call_next(request)
+
+
+# ------------------------------------------------------------------
+# Path Scope Restriction (Anti-Path-Traversal, CWE-22)
+# ------------------------------------------------------------------
+UPLOAD_BASE_DIR = Path(tempfile.gettempdir()) / "vision_cleanse_uploads"
+
+
+def _load_trusted_bases() -> tuple[Path, ...]:
+    bases = [REPO_ROOT.resolve(), UPLOAD_BASE_DIR.resolve()]
+    extra = os.environ.get("VISION_CLEANSE_ALLOWED_ROOTS", "")
+    for item in extra.split(os.pathsep):
+        raw = item.strip()
+        if raw:
+            try:
+                bases.append(Path(raw).resolve())
+            except OSError:
+                continue
+    return tuple(bases)
+
+
+TRUSTED_BASES: tuple[Path, ...] = _load_trusted_bases()
+
 # In-memory session state tracking allowed roots for safe local image serving.
 _state: dict[str, Any] = {
     "allowed_roots": set(),
@@ -74,17 +153,43 @@ def _register_root(path: str | Path | None) -> None:
         pass
 
 
-def _is_allowed_path(target: Path) -> bool:
-    try:
-        resolved = target.resolve()
-    except OSError:
-        return False
-    for root in _state["allowed_roots"]:
+def _is_within_any(resolved: Path, roots: tuple[Path, ...] | set[Path]) -> bool:
+    for root in roots:
         try:
             resolved.relative_to(root)
             return True
         except ValueError:
             continue
+    return False
+
+
+def _assert_path_in_scope(raw_path: str | Path, *, label: str = "đường dẫn") -> Path:
+    """Resolve path and enforce it stays inside TRUSTED_BASES or session allowed_roots."""
+    text = str(raw_path)
+    if "\x00" in text:
+        raise HTTPException(status_code=400, detail=f"{label} chứa ký tự không hợp lệ.")
+    try:
+        resolved = Path(text).resolve()
+    except OSError as exc:
+        raise HTTPException(status_code=400, detail=f"{label} không hợp lệ: {exc}") from exc
+    if _is_within_any(resolved, TRUSTED_BASES) or _is_within_any(resolved, _state["allowed_roots"]):
+        return resolved
+    raise HTTPException(
+        status_code=403,
+        detail=(
+            f"Từ chối truy cập {label} nằm ngoài phạm vi được phép. "
+            "Hãy tải lên file .zip hoặc cấu hình VISION_CLEANSE_ALLOWED_ROOTS."
+        ),
+    )
+
+
+def _is_allowed_path(target: Path) -> bool:
+    try:
+        resolved = target.resolve()
+    except OSError:
+        return False
+    if _is_within_any(resolved, TRUSTED_BASES) or _is_within_any(resolved, _state["allowed_roots"]):
+        return True
     # Also allow files explicitly referenced inside the currently loaded report
     report = _state.get("report")
     if isinstance(report, dict):
@@ -138,7 +243,6 @@ def _decorate_health(report: dict, lang: str = "vi") -> dict:
 
 
 MAX_ZIP_BYTES = 500 * 1024 * 1024  # 500 MB safety limit for local uploads
-UPLOAD_BASE_DIR = Path(tempfile.gettempdir()) / "vision_cleanse_uploads"
 
 
 def _safe_extract_zip(zip_path: Path, dest_dir: Path) -> int:
@@ -222,16 +326,29 @@ def api_health() -> dict[str, Any]:
 
 @app.post("/api/scan")
 def api_scan(req: ScanRequest) -> dict[str, Any]:
-    root_path = Path(req.root)
+    root_path = _assert_path_in_scope(req.root, label="thư mục dataset")
     if not root_path.is_dir():
         raise HTTPException(status_code=400, detail=f"Thư mục dataset không tồn tại: {req.root}")
     if not req.splits:
         raise HTTPException(status_code=400, detail="Cần chọn ít nhất một split (train/val/test).")
 
-    report_dir = req.report_dir or str(root_path / "vision_cleanse_report")
-    charts_dir = str(Path(report_dir) / "charts") if req.charts else None
-    coco = req.coco_path.strip() if req.coco_path and req.coco_path.strip() else None
-    qdir = req.quarantine_dir.strip() if req.quarantine_dir and req.quarantine_dir.strip() else None
+    report_dir_path = (
+        _assert_path_in_scope(req.report_dir, label="thư mục báo cáo")
+        if req.report_dir
+        else root_path / "vision_cleanse_report"
+    )
+    report_dir = str(report_dir_path)
+    charts_dir = str(report_dir_path / "charts") if req.charts else None
+    coco = (
+        str(_assert_path_in_scope(req.coco_path.strip(), label="file COCO JSON"))
+        if req.coco_path and req.coco_path.strip()
+        else None
+    )
+    qdir = (
+        str(_assert_path_in_scope(req.quarantine_dir.strip(), label="thư mục quarantine"))
+        if req.quarantine_dir and req.quarantine_dir.strip()
+        else None
+    )
 
     try:
         report = clean(
@@ -275,7 +392,9 @@ def api_scan(req: ScanRequest) -> dict[str, Any]:
 
 @app.post("/api/report/load")
 def api_load_report(req: LoadReportRequest) -> dict[str, Any]:
-    path = Path(req.path)
+    path = _assert_path_in_scope(req.path, label="file báo cáo")
+    if path.suffix.lower() != ".json":
+        raise HTTPException(status_code=400, detail="Chỉ cho phép mở file .json.")
     if not path.is_file():
         raise HTTPException(status_code=404, detail=f"Không tìm thấy file báo cáo: {req.path}")
     try:
@@ -309,7 +428,11 @@ def _list_charts(charts_dir: Path) -> list[str]:
 
 @app.get("/api/charts")
 def api_charts(report_dir: str | None = Query(default=None)) -> dict[str, Any]:
-    target = Path(report_dir) if report_dir else (Path(_state["report_dir"]) if _state["report_dir"] else None)
+    target = (
+        _assert_path_in_scope(report_dir, label="thư mục báo cáo")
+        if report_dir
+        else (Path(_state["report_dir"]) if _state["report_dir"] else None)
+    )
     if not target:
         return {"dir": None, "files": []}
     charts_dir = target / "charts"
@@ -320,7 +443,11 @@ def api_charts(report_dir: str | None = Query(default=None)) -> dict[str, Any]:
 def api_get_chart(filename: str, report_dir: str | None = Query(default=None)) -> FileResponse:
     if "/" in filename or "\\" in filename or ".." in filename:
         raise HTTPException(status_code=400, detail="Tên file không hợp lệ.")
-    base = Path(report_dir) if report_dir else (Path(_state["report_dir"]) if _state["report_dir"] else None)
+    base = (
+        _assert_path_in_scope(report_dir, label="thư mục báo cáo")
+        if report_dir
+        else (Path(_state["report_dir"]) if _state["report_dir"] else None)
+    )
     if not base:
         raise HTTPException(status_code=404, detail="Chưa có report_dir.")
     target = (base / "charts" / filename).resolve()
@@ -347,7 +474,9 @@ def api_get_image(path: str = Query(..., min_length=1)) -> FileResponse:
 
 @app.post("/api/quarantine/manifest")
 def api_quarantine_manifest(req: ManifestRequest) -> dict[str, Any]:
-    path = Path(req.manifest_path)
+    path = _assert_path_in_scope(req.manifest_path, label="manifest.json")
+    if path.suffix.lower() != ".json":
+        raise HTTPException(status_code=400, detail="Chỉ cho phép đọc file .json.")
     if not path.is_file():
         raise HTTPException(status_code=404, detail=f"Không tìm thấy manifest.json: {req.manifest_path}")
     try:
@@ -364,7 +493,9 @@ def api_quarantine_manifest(req: ManifestRequest) -> dict[str, Any]:
 
 @app.post("/api/quarantine/restore")
 def api_quarantine_restore(req: ManifestRequest) -> dict[str, Any]:
-    path = Path(req.manifest_path)
+    path = _assert_path_in_scope(req.manifest_path, label="manifest.json")
+    if path.suffix.lower() != ".json":
+        raise HTTPException(status_code=400, detail="Chỉ cho phép đọc file .json.")
     if not path.is_file():
         raise HTTPException(status_code=404, detail=f"Không tìm thấy manifest.json: {req.manifest_path}")
     try:
@@ -385,11 +516,15 @@ def api_quarantine_restore(req: ManifestRequest) -> dict[str, Any]:
         for src_s, dst_s in pairs:
             if not src_s or not dst_s:
                 continue
-            src = Path(src_s)
+            try:
+                src = _assert_path_in_scope(src_s, label="file nguồn quarantine")
+                dst = _assert_path_in_scope(dst_s, label="file đích khôi phục")
+            except HTTPException as exc:
+                errors.append(f"{src_s} -> {dst_s}: {exc.detail}")
+                continue
             if not src.is_file():
                 continue
             try:
-                dst = Path(dst_s)
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 shutil.move(str(src), str(dst))
                 restored += 1
