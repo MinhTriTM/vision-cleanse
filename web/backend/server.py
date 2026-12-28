@@ -1,0 +1,328 @@
+"""FastAPI server for VisionCleanse Web UI (React + TypeScript + Tailwind).
+
+Run:
+    python web/backend/server.py
+or:
+    uvicorn web.backend.server:app --reload --port 8000
+
+Security notes:
+- Image serving (/api/image) is restricted to files inside the active dataset
+  root, report_dir, or quarantine_dir registered during a scan/load session.
+- Dry-run is always the default; apply=True explicitly moves duplicates to
+  quarantine (never hard-deletes).
+"""
+
+from __future__ import annotations
+
+import json
+import shutil
+import sys
+from pathlib import Path
+from typing import Any
+
+from fastapi import FastAPI, HTTPException, Query
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from pydantic import BaseModel, Field
+
+REPO_ROOT = Path(__file__).resolve().parent.parent.parent
+SRC_DIR = REPO_ROOT / "src"
+if str(SRC_DIR) not in sys.path:
+    sys.path.insert(0, str(SRC_DIR))
+
+from vision_cleanse.core import clean  # noqa: E402
+from vision_cleanse.i18n import t  # noqa: E402
+
+app = FastAPI(title="VisionCleanse API", version="0.3.0")
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+        "http://localhost:4173",
+        "http://127.0.0.1:4173",
+    ],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+# In-memory session state tracking allowed roots for safe local image serving.
+_state: dict[str, Any] = {
+    "allowed_roots": set(),
+    "report": None,
+    "report_dir": None,
+    "quarantine_dir": None,
+    "manifest_path": None,
+}
+
+IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif", ".tif", ".tiff"}
+
+
+def _register_root(path: str | Path | None) -> None:
+    if not path:
+        return
+    try:
+        resolved = Path(path).resolve()
+        if resolved.exists():
+            _state["allowed_roots"].add(resolved)
+    except OSError:
+        pass
+
+
+def _is_allowed_path(target: Path) -> bool:
+    try:
+        resolved = target.resolve()
+    except OSError:
+        return False
+    for root in _state["allowed_roots"]:
+        try:
+            resolved.relative_to(root)
+            return True
+        except ValueError:
+            continue
+    # Also allow files explicitly referenced inside the currently loaded report
+    report = _state.get("report")
+    if isinstance(report, dict):
+        for g in report.get("groups", []):
+            for p in (*g.get("kept", []), *g.get("removed", [])):
+                try:
+                    if Path(p).resolve() == resolved:
+                        return True
+                except OSError:
+                    continue
+    return False
+
+
+class ScanRequest(BaseModel):
+    root: str = Field(..., min_length=1)
+    splits: list[str] = Field(default_factory=lambda: ["train", "val", "test"])
+    phash_threshold: int = Field(default=10, ge=0, le=32)
+    dhash_threshold: int = Field(default=10, ge=0, le=32)
+    hash_algo: str = Field(default="md5", pattern="^(md5|sha256)$")
+    near_mode: str = Field(default="or", pattern="^(or|and)$")
+    apply: bool = False
+    quarantine_dir: str | None = None
+    report_dir: str | None = None
+    coco_path: str | None = None
+    lang: str = Field(default="vi", pattern="^(vi|en|zh)$")
+    min_size: int = Field(default=32, ge=1, le=4096)
+    yolo: bool = False
+    charts: bool = False
+
+
+class LoadReportRequest(BaseModel):
+    path: str = Field(..., min_length=1)
+
+
+class ManifestRequest(BaseModel):
+    manifest_path: str = Field(..., min_length=1)
+
+
+def _decorate_health(report: dict, lang: str = "vi") -> dict:
+    """Add human-readable check labels without mutating report.json keys."""
+    health = report.get("health") or {}
+    findings = health.get("findings") or []
+    enriched = []
+    for f in findings:
+        check_key = "check_" + str(f.get("check", ""))
+        label = t(check_key, lang)
+        if label == check_key:
+            label = str(f.get("check", ""))
+        enriched.append({**f, "check_label": label})
+    return {**report, "health": {**health, "findings": enriched}}
+
+
+@app.get("/api/health")
+def api_health() -> dict[str, Any]:
+    return {
+        "ok": True,
+        "version": "0.3.0",
+        "has_report": _state["report"] is not None,
+    }
+
+
+@app.post("/api/scan")
+def api_scan(req: ScanRequest) -> dict[str, Any]:
+    root_path = Path(req.root)
+    if not root_path.is_dir():
+        raise HTTPException(status_code=400, detail=f"Thư mục dataset không tồn tại: {req.root}")
+    if not req.splits:
+        raise HTTPException(status_code=400, detail="Cần chọn ít nhất một split (train/val/test).")
+
+    report_dir = req.report_dir or str(root_path / "vision_cleanse_report")
+    charts_dir = str(Path(report_dir) / "charts") if req.charts else None
+    coco = req.coco_path.strip() if req.coco_path and req.coco_path.strip() else None
+    qdir = req.quarantine_dir.strip() if req.quarantine_dir and req.quarantine_dir.strip() else None
+
+    try:
+        report = clean(
+            root=str(root_path),
+            splits=tuple(req.splits),
+            phash_threshold=req.phash_threshold,
+            dhash_threshold=req.dhash_threshold,
+            hash_algo=req.hash_algo,
+            near_mode=req.near_mode,
+            dry_run=not req.apply,
+            quarantine_dir=qdir,
+            report_dir=report_dir,
+            coco_path=coco,
+            lang=req.lang,
+            min_size=req.min_size,
+            yolo=True if req.yolo else None,
+            charts_dir=charts_dir,
+        )
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+    _register_root(root_path)
+    _register_root(report_dir)
+    if "quarantine_dir" in report:
+        _register_root(report["quarantine_dir"])
+        _state["quarantine_dir"] = report["quarantine_dir"]
+    if "manifest" in report:
+        _state["manifest_path"] = report["manifest"]
+
+    decorated = _decorate_health(report, req.lang)
+    _state["report"] = decorated
+    _state["report_dir"] = report_dir
+
+    charts_list = _list_charts(Path(report_dir) / "charts")
+    return {
+        "report": decorated,
+        "report_dir": report_dir,
+        "charts": charts_list,
+    }
+
+
+@app.post("/api/report/load")
+def api_load_report(req: LoadReportRequest) -> dict[str, Any]:
+    path = Path(req.path)
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail=f"Không tìm thấy file báo cáo: {req.path}")
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=400, detail=f"File JSON không hợp lệ: {exc}") from exc
+
+    _register_root(path.parent)
+    if isinstance(data, dict) and data.get("quarantine_dir"):
+        _register_root(data["quarantine_dir"])
+        _state["quarantine_dir"] = data["quarantine_dir"]
+    if isinstance(data, dict) and data.get("manifest"):
+        _state["manifest_path"] = data["manifest"]
+
+    decorated = _decorate_health(data, "vi") if isinstance(data, dict) else data
+    _state["report"] = decorated
+    _state["report_dir"] = str(path.parent)
+    charts_list = _list_charts(path.parent / "charts")
+    return {
+        "report": decorated,
+        "report_dir": str(path.parent),
+        "charts": charts_list,
+    }
+
+
+def _list_charts(charts_dir: Path) -> list[str]:
+    if not charts_dir.is_dir():
+        return []
+    return sorted(p.name for p in charts_dir.glob("*.png") if p.is_file())
+
+
+@app.get("/api/charts")
+def api_charts(report_dir: str | None = Query(default=None)) -> dict[str, Any]:
+    target = Path(report_dir) if report_dir else (Path(_state["report_dir"]) if _state["report_dir"] else None)
+    if not target:
+        return {"dir": None, "files": []}
+    charts_dir = target / "charts"
+    return {"dir": str(charts_dir), "files": _list_charts(charts_dir)}
+
+
+@app.get("/api/chart/{filename}")
+def api_get_chart(filename: str, report_dir: str | None = Query(default=None)) -> FileResponse:
+    if "/" in filename or "\\" in filename or ".." in filename:
+        raise HTTPException(status_code=400, detail="Tên file không hợp lệ.")
+    base = Path(report_dir) if report_dir else (Path(_state["report_dir"]) if _state["report_dir"] else None)
+    if not base:
+        raise HTTPException(status_code=404, detail="Chưa có report_dir.")
+    target = (base / "charts" / filename).resolve()
+    try:
+        target.relative_to((base / "charts").resolve())
+    except ValueError as exc:
+        raise HTTPException(status_code=403, detail="Truy cập bị từ chối.") from exc
+    if not target.is_file():
+        raise HTTPException(status_code=404, detail="Không tìm thấy biểu đồ.")
+    return FileResponse(target)
+
+
+@app.get("/api/image")
+def api_get_image(path: str = Query(..., min_length=1)) -> FileResponse:
+    target = Path(path)
+    if target.suffix.lower() not in IMAGE_EXTS:
+        raise HTTPException(status_code=400, detail="Định dạng file không phải ảnh.")
+    if not _is_allowed_path(target):
+        raise HTTPException(status_code=403, detail="Đường dẫn ảnh nằm ngoài phạm vi phiên quét.")
+    if not target.is_file():
+        raise HTTPException(status_code=404, detail="Không tìm thấy ảnh.")
+    return FileResponse(target)
+
+
+@app.post("/api/quarantine/manifest")
+def api_quarantine_manifest(req: ManifestRequest) -> dict[str, Any]:
+    path = Path(req.manifest_path)
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail=f"Không tìm thấy manifest.json: {req.manifest_path}")
+    try:
+        entries = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(entries, list):
+            raise ValueError("manifest.json phải là mảng JSON.")
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=400, detail=f"Lỗi đọc manifest.json: {exc}") from exc
+    _register_root(path.parent)
+    _state["manifest_path"] = str(path)
+    _state["quarantine_dir"] = str(path.parent)
+    return {"manifest_path": str(path), "entries": entries}
+
+
+@app.post("/api/quarantine/restore")
+def api_quarantine_restore(req: ManifestRequest) -> dict[str, Any]:
+    path = Path(req.manifest_path)
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail=f"Không tìm thấy manifest.json: {req.manifest_path}")
+    try:
+        entries = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(entries, list):
+            raise ValueError("manifest.json phải là mảng JSON.")
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=400, detail=f"Lỗi đọc manifest.json: {exc}") from exc
+
+    restored = 0
+    errors: list[str] = []
+    for entry in entries:
+        moved_items = entry.get("moved")
+        if isinstance(moved_items, list) and moved_items:
+            pairs = [(m.get("to"), m.get("from")) for m in moved_items if isinstance(m, dict)]
+        else:
+            pairs = [(entry.get("quarantined_to"), entry.get("image"))]
+        for src_s, dst_s in pairs:
+            if not src_s or not dst_s:
+                continue
+            src = Path(src_s)
+            if not src.is_file():
+                continue
+            try:
+                dst = Path(dst_s)
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                shutil.move(str(src), str(dst))
+                restored += 1
+            except Exception as exc:  # noqa: BLE001
+                errors.append(f"{src_s} -> {dst_s}: {exc}")
+
+    return {"restored": restored, "errors": errors}
+
+
+if __name__ == "__main__":
+    import uvicorn
+
+    uvicorn.run(app, host="127.0.0.1", port=8000)

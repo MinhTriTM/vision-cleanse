@@ -1,0 +1,105 @@
+export type TabId =
+  | "stats"
+  | "scan"
+  | "duplicates"
+  | "conflicts"
+  | "health"
+  | "charts"
+  | "quarantine";
+
+export interface DuplicateGroup {
+  group_id: number | string;
+  method: "exact" | "near" | string;
+  kept: string[];
+  removed: string[];
+  conflict: boolean;
+}
+
+export interface RemovalItem {
+  path: string;
+  reason?: string;
+  kept_path?: string;
+  label_path?: string | null;
+}
+
+export interface HealthFinding {
+  severity: "error" | "warning" | string;
+  check: string;
+  check_label?: string;
+  path: string;
+  detail?: string;
+}
+
+export interface LabelDiagnostics {
+  label_files: number;
+  lines_scanned: number;
+  malformed_lines: number;
+  empty_label_files: number;
+  empty_label_rate: number | null;
+  unknown_class_ids?: (string | number)[];
+}
+
+export interface HealthSummary {
+  clean: boolean;
+  counts?: {
+    total: number;
+    errors: number;
+    warnings: number;
+  };
+  findings: HealthFinding[];
+  label_diagnostics?: LabelDiagnostics;
+}
+
+export interface CleanReport {
+  clean: boolean;
+  dry_run: boolean;
+  near_mode?: string;
+  splits_scanned?: string[];
+  splits_missing?: string[];
+  images_found: number;
+  images_unreadable?: string[];
+  duplicate_groups: number;
+  groups_exact: number;
+  groups_near: number;
+  to_quarantine: number;
+  label_conflicts: number;
+  groups: DuplicateGroup[];
+  removals: RemovalItem[];
+  conflicts?: Record<string, unknown>[];
+  health?: HealthSummary;
+  quarantine_dir?: string;
+  manifest?: string;
+  html_report?: string;
+  warnings?: string[];
+}
+
+export interface ScanRequest {
+  root: string;
+  splits: string[];
+  phash_threshold: number;
+  dhash_threshold: number;
+  hash_algo: "md5" | "sha256";
+  near_mode: "or" | "and";
+  apply: boolean;
+  quarantine_dir?: string;
+  report_dir?: string;
+  coco_path?: string;
+  lang: "vi" | "en" | "zh";
+  min_size: number;
+  yolo: boolean;
+  charts: boolean;
+}
+
+export interface ScanResponse {
+  report: CleanReport;
+  report_dir: string;
+  charts: string[];
+}
+
+export interface ManifestEntry {
+  image?: string;
+  quarantined_to?: string;
+  reason?: string;
+  kept_path?: string;
+  moved?: { from: string; to: string }[];
+}
