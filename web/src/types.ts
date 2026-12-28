@@ -129,6 +129,7 @@ export interface DatasetCardData {
   downloads: number;
   stars: number;
   notebooks: number;
+  visibility?: "private" | "public";
   path?: string;
   reportPath?: string;
 }

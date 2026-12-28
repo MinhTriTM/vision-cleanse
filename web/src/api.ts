@@ -184,6 +184,23 @@ export function fetchCommunityDatasets(params: {
   return jsonRequest<CommunityPageResponse>(`/api/community/datasets?${qs.toString()}`);
 }
 
+export function fetchMyDatasets(): Promise<{ items: DatasetCardData[] }> {
+  return jsonRequest<{ items: DatasetCardData[] }>("/api/datasets/mine");
+}
+
+export function updateDatasetVisibility(
+  datasetId: string,
+  visibility: "private" | "public",
+): Promise<{ id: string; visibility: "private" | "public" }> {
+  return jsonRequest<{ id: string; visibility: "private" | "public" }>(
+    `/api/datasets/${encodeURIComponent(datasetId)}/visibility`,
+    {
+      method: "PATCH",
+      body: JSON.stringify({ visibility }),
+    },
+  );
+}
+
 export interface SearchResultResponse {
   datasets: { id: string; title: string; format: string; author: string; version: string }[];
   users: { id: string; username: string; display_name: string; role: string }[];

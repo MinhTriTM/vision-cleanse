@@ -38,11 +38,13 @@ import {
   chartUrl,
   fetchCurrentUser,
   fetchManifest,
+  fetchMyDatasets,
   loadReportFile,
   logoutAccount,
   restoreManifest,
   runScan,
   searchDatasetsAndUsers,
+  updateDatasetVisibility,
   type SearchResultResponse,
 } from "./api";
 import AuthView from "./components/AuthView";
@@ -227,6 +229,8 @@ export default function App() {
   const [defaultDryRun, setDefaultDryRun] = useState(true);
   const [recentReports, setRecentReports] = useState<{ path: string; name: string; images: number; time: string }[]>([]);
   const [savedItems, setSavedItems] = useState<{ id: string; title: string; subtitle: string; reportPath?: string }[]>([]);
+  const [myDbDatasets, setMyDbDatasets] = useState<DatasetCardData[]>([]);
+  const [visibilityOverrides, setVisibilityOverrides] = useState<Record<string, "private" | "public">>({});
   const [report, setReport] = useState<CleanReport | null>(null);
   const [reportDir, setReportDir] = useState<string | null>(null);
   const [charts, setCharts] = useState<string[]>([]);
@@ -549,9 +553,28 @@ export default function App() {
     );
   };
 
+  useEffect(() => {
+    if (!authUser) {
+      setMyDbDatasets([]);
+      return;
+    }
+    let active = true;
+    fetchMyDatasets()
+      .then((res) => {
+        if (active) setMyDbDatasets(res.items);
+      })
+      .catch(() => {
+        if (active) setMyDbDatasets([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [authUser]);
+
   const personalDatasets = useMemo<DatasetCardData[]>(() => {
-    const items: DatasetCardData[] = [];
+    const items: DatasetCardData[] = [...myDbDatasets];
     if (report) {
+      const localId = `current-${reportDir ?? "scan"}`;
       const cleanPct =
         report.images_found > 0
           ? Math.max(
@@ -562,8 +585,8 @@ export default function App() {
               ),
             )
           : 100;
-      items.push({
-        id: `current-${reportDir ?? "scan"}`,
+      items.unshift({
+        id: localId,
         title: (reportDir ?? "Dataset vừa quét").split(/[\\/]/).pop() || "Dataset vừa quét",
         description: `${report.duplicate_groups} nhóm trùng lặp · ${report.label_conflicts} xung đột nhãn · Chế độ ${report.dry_run ? "Dry-run" : "Apply"}`,
         thumbnailGradient: "from-orange-600 via-orange-400 to-amber-200",
@@ -571,7 +594,7 @@ export default function App() {
         sizeLabel: (report.splits_scanned ?? []).join("/") || "Local",
         format: report.health?.label_diagnostics ? "YOLO" : "Classic",
         tags: ["Cá nhân", report.dry_run ? "Dry-run" : "Đã làm sạch"],
-        author: "Tôi (vision_user)",
+        author: authUser?.display_name || "Tôi",
         updatedAt: "Vừa xong",
         version: "local",
         license: "Nội bộ",
@@ -580,12 +603,43 @@ export default function App() {
         downloads: 0,
         stars: 0,
         notebooks: 1,
+        visibility: visibilityOverrides[localId] ?? "private",
         path: reportDir ?? undefined,
         reportPath: reportDir ? `${reportDir}/report.json` : undefined,
       });
     }
     return items;
-  }, [report, reportDir]);
+  }, [myDbDatasets, report, reportDir, authUser, visibilityOverrides]);
+
+  const handleToggleDatasetVisibility = async (ds: DatasetCardData) => {
+    const current = ds.visibility ?? "private";
+    const next: "private" | "public" = current === "public" ? "private" : "public";
+    if (ds.id.startsWith("current-")) {
+      setVisibilityOverrides((prev) => ({ ...prev, [ds.id]: next }));
+      showToast(
+        next === "public"
+          ? `Đã chuyển "${ds.title}" sang Public (công khai)`
+          : `Đã chuyển "${ds.title}" sang Private (riêng tư)`,
+      );
+      return;
+    }
+    try {
+      await updateDatasetVisibility(ds.id, next);
+      setMyDbDatasets((prev) =>
+        prev.map((item) => (item.id === ds.id ? { ...item, visibility: next } : item)),
+      );
+      showToast(
+        next === "public"
+          ? `Đã chuyển "${ds.title}" sang Public (công khai)`
+          : `Đã chuyển "${ds.title}" sang Private (riêng tư)`,
+      );
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : "Không cập nhật được quyền hiển thị dataset.",
+        "err",
+      );
+    }
+  };
 
   const filteredPersonalDatasets = useMemo(() => {
     const q = myDatasetQuery.trim().toLowerCase();
@@ -687,6 +741,7 @@ export default function App() {
               onDownload={(item) =>
                 showToast(`Chuẩn bị tải nhanh "${item.title}" (${item.sizeLabel})`)
               }
+              onToggleVisibility={(item) => void handleToggleDatasetVisibility(item)}
             />
           ))}
         </div>

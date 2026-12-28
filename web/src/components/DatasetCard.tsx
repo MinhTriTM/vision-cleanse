@@ -7,7 +7,9 @@ import {
   Download,
   ExternalLink,
   FileCode2,
+  Globe,
   HardDrive,
+  Lock,
   Scale,
   Star,
 } from "lucide-react";
@@ -19,6 +21,7 @@ interface DatasetCardProps {
   onToggleSave: (dataset: DatasetCardData) => void;
   onViewDetail: (dataset: DatasetCardData) => void;
   onDownload?: (dataset: DatasetCardData) => void;
+  onToggleVisibility?: (dataset: DatasetCardData) => void;
 }
 
 export default function DatasetCard({
@@ -27,6 +30,7 @@ export default function DatasetCard({
   onToggleSave,
   onViewDetail,
   onDownload,
+  onToggleVisibility,
 }: DatasetCardProps) {
   const [copied, setCopied] = useState(false);
 
@@ -79,7 +83,7 @@ export default function DatasetCard({
           </div>
         )}
 
-        {/* Top-left format + version badges */}
+        {/* Top-left format + version + visibility badges */}
         <div className="absolute left-3 top-3 flex items-center gap-1.5">
           <span className="rounded-full bg-slate-950/75 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white backdrop-blur-xs">
             {dataset.format}
@@ -87,6 +91,22 @@ export default function DatasetCard({
           <span className="rounded-full bg-white/90 px-2 py-0.5 text-[10px] font-bold text-slate-800 shadow-xs">
             {dataset.version}
           </span>
+          {dataset.visibility && (
+            <span
+              className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold shadow-xs backdrop-blur-xs ${
+                dataset.visibility === "public"
+                  ? "bg-emerald-600/90 text-white"
+                  : "bg-slate-800/85 text-slate-100"
+              }`}
+            >
+              {dataset.visibility === "public" ? (
+                <Globe className="h-2.5 w-2.5" />
+              ) : (
+                <Lock className="h-2.5 w-2.5" />
+              )}
+              {dataset.visibility === "public" ? "Public" : "Private"}
+            </span>
+          )}
         </div>
 
         {/* Top-right bookmark button */}
@@ -210,6 +230,37 @@ export default function DatasetCard({
               <Copy className="h-3.5 w-3.5" />
             )}
           </button>
+          {onToggleVisibility && (
+            <button
+              type="button"
+              onClick={() => onToggleVisibility(dataset)}
+              title={
+                dataset.visibility === "public"
+                  ? "Chuyển sang Private (riêng tư)"
+                  : "Chuyển sang Public (công khai)"
+              }
+              aria-label={
+                dataset.visibility === "public"
+                  ? "Chuyển sang Private"
+                  : "Chuyển sang Public"
+              }
+              className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-2 text-[11px] font-bold transition ${
+                dataset.visibility === "public"
+                  ? "border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-300"
+                  : "border-slate-200 bg-slate-50 text-slate-700 hover:border-orange-300 hover:bg-orange-50 hover:text-orange-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+              }`}
+            >
+              {dataset.visibility === "public" ? (
+                <>
+                  <Globe className="h-3.5 w-3.5" /> Public
+                </>
+              ) : (
+                <>
+                  <Lock className="h-3.5 w-3.5" /> Private
+                </>
+              )}
+            </button>
+          )}
           {onDownload && (
             <button
               type="button"

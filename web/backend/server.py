@@ -26,7 +26,7 @@ import zipfile
 from collections import defaultdict, deque
 from dataclasses import asdict
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import FastAPI, File, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
@@ -459,7 +459,7 @@ def api_community_datasets(
     import contextlib
     import sqlite3
 
-    where_clauses: list[str] = ["1=1"]
+    where_clauses: list[str] = ["d.visibility = 'public'"]
     params: list[Any] = []
 
     if cursor and "|" in cursor:
@@ -519,8 +519,10 @@ def api_community_datasets(
             "downloads": int(r["downloads_count"]),
             "stars": int(r["stars_count"]),
             "notebooks": int(r["notebooks_count"]),
+            "source_path": r["source_path"],
             "path": r["source_path"],
             "reportPath": r["report_path"],
+            "visibility": "public",
         }
         for r in page_rows
     ]
@@ -534,6 +536,96 @@ def api_community_datasets(
 
 def undefined_none() -> None:
     return None
+
+
+class DatasetVisibilityRequest(BaseModel):
+    visibility: Literal["private", "public"]
+
+
+@app.get("/api/datasets/mine")
+def api_my_datasets(request: Request) -> dict[str, Any]:
+    """Return datasets owned by the authenticated user."""
+    import contextlib
+    import sqlite3
+
+    user = _require_auth(request)
+    sql = """
+        SELECT d.id, d.title, d.description, d.thumbnail_url, d.thumbnail_gradient,
+               d.samples_count, d.size_bytes, d.format, d.author, d.version,
+               d.updated_at, d.license, d.is_labeled, d.missing_rate, d.quality_score,
+               d.downloads_count, d.stars_count, d.notebooks_count,
+               d.source_path, d.report_path, d.visibility,
+               COALESCE(GROUP_CONCAT(t.tag, ','), '') AS tags_csv
+        FROM datasets d
+        LEFT JOIN dataset_tags t ON t.dataset_id = d.id
+        WHERE d.owner_id = ?
+        GROUP BY d.id
+        ORDER BY d.updated_at DESC, d.id DESC
+    """
+    with contextlib.closing(sqlite3.connect(str(DB_PATH), timeout=10.0)) as con:
+        con.row_factory = sqlite3.Row
+        rows = con.execute(sql, (user.id,)).fetchall()
+
+    items = [
+        {
+            "id": r["id"],
+            "title": r["title"],
+            "description": r["description"],
+            "thumbnailUrl": r["thumbnail_url"] or undefined_none(),
+            "thumbnailGradient": r["thumbnail_gradient"] or "from-orange-500 via-orange-400 to-amber-200",
+            "samplesCount": f"{int(r['samples_count']):,}".replace(",", ".") + " ảnh",
+            "sizeLabel": _format_bytes(int(r["size_bytes"])),
+            "format": r["format"],
+            "tags": [t for t in str(r["tags_csv"]).split(",") if t],
+            "author": r["author"],
+            "updatedAt": str(r["updated_at"])[:10],
+            "version": r["version"],
+            "license": r["license"],
+            "labeled": bool(r["is_labeled"]),
+            "missingRate": f"{float(r['missing_rate'] or 0):.1f}%",
+            "qualityScore": r["quality_score"],
+            "downloads": int(r["downloads_count"]),
+            "stars": int(r["stars_count"]),
+            "notebooks": int(r["notebooks_count"]),
+            "path": r["source_path"],
+            "reportPath": r["report_path"],
+            "visibility": r["visibility"] if r["visibility"] in ("private", "public") else "private",
+        }
+        for r in rows
+    ]
+    return {"items": items}
+
+
+@app.patch("/api/datasets/{dataset_id}/visibility")
+def api_update_dataset_visibility(
+    dataset_id: str,
+    req: DatasetVisibilityRequest,
+    request: Request,
+) -> dict[str, Any]:
+    """Toggle a personal dataset between private and public (owner or admin only)."""
+    import contextlib
+    import sqlite3
+
+    user = _require_auth(request)
+    with contextlib.closing(sqlite3.connect(str(DB_PATH), timeout=10.0)) as con:
+        con.row_factory = sqlite3.Row
+        row = con.execute(
+            "SELECT id, owner_id FROM datasets WHERE id = ?",
+            (dataset_id,),
+        ).fetchone()
+        if row is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy dataset.")
+        if row["owner_id"] != user.id and user.role != "admin":
+            raise HTTPException(
+                status_code=403,
+                detail="Bạn chỉ có thể thay đổi quyền hiển thị dataset của chính mình.",
+            )
+        con.execute(
+            "UPDATE datasets SET visibility = ?, updated_at = datetime('now') WHERE id = ?",
+            (req.visibility, dataset_id),
+        )
+        con.commit()
+    return {"id": dataset_id, "visibility": req.visibility}
 
 
 def _format_bytes(num_bytes: int) -> str:
