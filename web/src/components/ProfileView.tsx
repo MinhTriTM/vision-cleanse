@@ -2,7 +2,11 @@ import { useEffect, useMemo, useState } from "react";
 import {
   Award,
   BookOpen,
+  CheckCircle2,
+  Database,
   GitBranch,
+  GitPullRequest,
+  HeartHandshake,
   Link2,
   Loader2,
   Mail,
@@ -12,7 +16,7 @@ import {
   Users,
 } from "lucide-react";
 import { fetchProfile, updateProfile } from "../api";
-import type { CleanReport, ProfilePinnedItem, UserProfileRecord } from "../types";
+import type { CleanReport, ProfileAchievement, ProfilePinnedItem, UserProfileRecord } from "../types";
 
 interface ProfileViewProps {
   report: CleanReport | null;
@@ -91,6 +95,76 @@ const CELL_COLORS = [
   "bg-orange-500 dark:bg-orange-500",
   "bg-orange-600 dark:bg-orange-400",
 ];
+
+const FALLBACK_ACHIEVEMENTS: ProfileAchievement[] = [
+  {
+    id: "dry-run-safe",
+    title: "Dry-run Safe",
+    description: "Hoàn thành phiên quét kiểm tra an toàn trước khi quarantine.",
+    icon_name: "shield-check",
+    badge_color: "from-orange-500 to-amber-400",
+    level_count: 2,
+  },
+  {
+    id: "clean-streak",
+    title: "Clean Streak",
+    description: "Duy trì hoạt động làm sạch dataset nhiều ngày liên tiếp.",
+    icon_name: "sparkles",
+    badge_color: "from-amber-400 to-yellow-300",
+    level_count: 1,
+  },
+  {
+    id: "dataset-pioneer",
+    title: "Người tiên phong Dataset",
+    description: "Chia sẻ bộ dữ liệu sạch, đầy đủ giấy phép lên Cộng đồng.",
+    icon_name: "database",
+    badge_color: "from-orange-500 to-orange-300",
+    level_count: 1,
+  },
+  {
+    id: "community-mentor",
+    title: "Cố vấn Cộng đồng",
+    description: "Viết hướng dẫn, chia sẻ preset và hỗ trợ thành viên.",
+    icon_name: "heart-handshake",
+    badge_color: "from-amber-500 to-orange-400",
+    level_count: 1,
+  },
+  {
+    id: "label-guardian",
+    title: "Người giữ chuẩn nhãn",
+    description: "Rà soát và xử lý chính xác các nhóm xung đột nhãn.",
+    icon_name: "check-circle",
+    badge_color: "from-emerald-500 to-teal-400",
+    level_count: 3,
+  },
+  {
+    id: "open-source-hero",
+    title: "Cống hiến mã nguồn mở",
+    description: "Đóng góp mã nguồn, benchmark hoặc báo lỗi cho VisionCleanse.",
+    icon_name: "git-pull-request",
+    badge_color: "from-rose-500 to-orange-400",
+    level_count: 1,
+  },
+];
+
+function achievementIcon(name: string) {
+  switch (name) {
+    case "shield-check":
+      return ShieldCheck;
+    case "sparkles":
+      return Sparkles;
+    case "database":
+      return Database;
+    case "heart-handshake":
+      return HeartHandshake;
+    case "check-circle":
+      return CheckCircle2;
+    case "git-pull-request":
+      return GitPullRequest;
+    default:
+      return Award;
+  }
+}
 
 export default function ProfileView({
   report,
@@ -301,28 +375,34 @@ export default function ProfileView({
 
         {/* Achievements */}
         <div className="border-t border-slate-200 pt-4 dark:border-slate-800">
-          <h3 className="mb-3 text-sm font-bold text-slate-900 dark:text-white">
-            Huy hiệu
-          </h3>
-          <div className="flex items-center gap-3">
-            {[
-              { icon: ShieldCheck, label: "Dry-run Safe", count: "x2", bg: "from-orange-500 to-amber-400" },
-              { icon: Sparkles, label: "Clean Streak", count: null, bg: "from-amber-400 to-yellow-300" },
-              { icon: Award, label: "Contributor", count: null, bg: "from-orange-600 to-rose-400" },
-            ].map(({ icon: Icon, label, count, bg }) => (
-              <div
-                key={label}
-                title={label}
-                className={`relative flex h-14 w-14 items-center justify-center rounded-full bg-gradient-to-br ${bg} text-white shadow-sm ring-2 ring-white dark:ring-slate-900`}
-              >
-                <Icon className="h-6 w-6" />
-                {count && (
-                  <span className="absolute -bottom-1 -right-1 rounded-full bg-white px-1.5 py-0.5 text-[10px] font-bold text-orange-700 shadow-xs ring-1 ring-orange-200 dark:bg-slate-900 dark:text-orange-300">
-                    {count}
-                  </span>
-                )}
-              </div>
-            ))}
+          <div className="mb-3 flex items-center justify-between">
+            <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+              Huy hiệu &amp; Cống hiến cộng đồng
+            </h3>
+            <span className="rounded-full bg-orange-50 px-2 py-0.5 text-[10px] font-bold text-orange-700 dark:bg-orange-500/15 dark:text-orange-300">
+              {(profile?.achievements?.length ? profile.achievements : FALLBACK_ACHIEVEMENTS).length}
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-3">
+            {(profile?.achievements?.length ? profile.achievements : FALLBACK_ACHIEVEMENTS).map(
+              (ach) => {
+                const Icon = achievementIcon(ach.icon_name);
+                return (
+                  <div
+                    key={ach.id}
+                    title={`${ach.title} — ${ach.description}`}
+                    className={`relative flex h-13 w-13 cursor-help items-center justify-center rounded-full bg-gradient-to-br ${ach.badge_color} text-white shadow-sm ring-2 ring-white transition hover:scale-110 dark:ring-slate-900`}
+                  >
+                    <Icon className="h-5 w-5" />
+                    {ach.level_count > 1 && (
+                      <span className="absolute -bottom-1 -right-1 rounded-full bg-white px-1.5 py-0.5 text-[10px] font-bold text-orange-700 shadow-xs ring-1 ring-orange-200 dark:bg-slate-900 dark:text-orange-300">
+                        x{ach.level_count}
+                      </span>
+                    )}
+                  </div>
+                );
+              },
+            )}
           </div>
         </div>
       </aside>

@@ -211,14 +211,22 @@ INSERT OR IGNORE INTO user_social_links (id, user_id, platform, label, url, sort
 ('soc-2', 'local', 'linkedin', 'in/le-tuan-kiet-it',       'https://linkedin.com/in/le-tuan-kiet-it', 2);
 
 INSERT OR IGNORE INTO achievements (id, title, description, icon_name, badge_color) VALUES
-('dry-run-safe', 'Dry-run Safe', 'Hoàn thành phiên quét kiểm tra an toàn trước khi quarantine.', 'shield-check', 'from-orange-500 to-amber-400'),
-('clean-streak', 'Clean Streak', 'Duy trì hoạt động làm sạch dataset nhiều ngày liên tiếp.',    'sparkles',     'from-amber-400 to-yellow-300'),
-('contributor',  'Contributor',  'Đóng góp dataset hoặc preset cấu hình cho Cộng đồng.',         'award',        'from-orange-600 to-rose-400');
+('dry-run-safe',     'Dry-run Safe',             'Hoàn thành phiên quét kiểm tra an toàn trước khi quarantine.', 'shield-check',    'from-orange-500 to-amber-400'),
+('clean-streak',     'Clean Streak',             'Duy trì hoạt động làm sạch dataset nhiều ngày liên tiếp.',    'sparkles',        'from-amber-400 to-yellow-300'),
+('contributor',      'Contributor',              'Đóng góp dataset hoặc preset cấu hình cho Cộng đồng.',         'award',           'from-orange-600 to-rose-400'),
+('dataset-pioneer',  'Người tiên phong Dataset', 'Chia sẻ bộ dữ liệu sạch, đầy đủ giấy phép lên Cộng đồng.',     'database',        'from-orange-500 to-orange-300'),
+('community-mentor', 'Cố vấn Cộng đồng',         'Viết hướng dẫn, chia sẻ preset và hỗ trợ thành viên.',         'heart-handshake', 'from-amber-500 to-orange-400'),
+('label-guardian',   'Người giữ chuẩn nhãn',     'Rà soát và xử lý chính xác các nhóm xung đột nhãn.',           'check-circle',    'from-emerald-500 to-teal-400'),
+('open-source-hero', 'Cống hiến mã nguồn mở',    'Đóng góp mã nguồn, benchmark hoặc báo lỗi cho VisionCleanse.',  'git-pull-request','from-rose-500 to-orange-400');
 
 INSERT OR IGNORE INTO user_achievements (user_id, achievement_id, level_count) VALUES
-('local', 'dry-run-safe', 2),
-('local', 'clean-streak', 1),
-('local', 'contributor',  1);
+('local', 'dry-run-safe',     2),
+('local', 'clean-streak',     1),
+('local', 'contributor',      1),
+('local', 'dataset-pioneer',  1),
+('local', 'community-mentor', 1),
+('local', 'label-guardian',   3),
+('local', 'open-source-hero', 1);
 
 INSERT OR IGNORE INTO user_activity_summary (
     user_id, year, scans_total, dedup_total, reviews_total, posts_total
