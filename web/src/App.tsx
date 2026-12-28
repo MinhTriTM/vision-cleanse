@@ -3,12 +3,15 @@ import {
   AlertTriangle,
   Archive,
   BarChart3,
+  Bookmark,
+  Briefcase,
   CheckCircle2,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
   Cloud,
   Copy,
+  Database,
   FileJson,
   FolderOpen,
   GitCompareArrows,
@@ -19,19 +22,32 @@ import {
   Moon,
   RotateCcw,
   Search,
+  Settings,
   ShieldCheck,
   Sparkles,
   Sun,
+  UploadCloud,
+  User,
+  Users,
   X,
 } from "lucide-react";
 import { chartUrl, fetchManifest, loadReportFile, restoreManifest, runScan } from "./api";
 import DuplicateGroupCard from "./components/DuplicateGroupCard";
 import ScanForm from "./components/ScanForm";
-import type { CleanReport, ManifestEntry, ScanRequest, ScanSource, TabId } from "./types";
+import type { CleanReport, ManifestEntry, ScanRequest, ScanSource, SidebarSection, TabId } from "./types";
 
-const NAV_ITEMS: { id: TabId; label: string; icon: typeof BarChart3 }[] = [
+const SIDEBAR_ITEMS: { id: SidebarSection; label: string; icon: typeof User }[] = [
+  { id: "profile", label: "Profile", icon: User },
+  { id: "upload", label: "Upload dataset", icon: UploadCloud },
+  { id: "dataset", label: "Dataset", icon: Database },
+  { id: "yourwork", label: "Your Work", icon: Briefcase },
+  { id: "community", label: "Cộng đồng", icon: Users },
+  { id: "settings", label: "Cài đặt", icon: Settings },
+  { id: "saved", label: "Đã lưu", icon: Bookmark },
+];
+
+const DATASET_SUBTABS: { id: Exclude<TabId, "scan">; label: string; icon: typeof BarChart3 }[] = [
   { id: "stats", label: "Thống kê", icon: BarChart3 },
-  { id: "scan", label: "Quét dataset", icon: FolderOpen },
   { id: "duplicates", label: "Nhóm trùng lặp", icon: GitCompareArrows },
   { id: "conflicts", label: "Xung đột nhãn", icon: AlertTriangle },
   { id: "health", label: "Sức khỏe ảnh", icon: HeartPulse },
@@ -68,10 +84,15 @@ function StatCard({
 export default function App() {
   const [dark, setDark] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [section, setSection] = useState<SidebarSection>("dataset");
   const [scanMenuOpen, setScanMenuOpen] = useState(false);
   const [headerScanOpen, setHeaderScanOpen] = useState(false);
   const [scanSource, setScanSource] = useState<ScanSource>("device");
   const [tab, setTab] = useState<TabId>("stats");
+  const [defaultLang, setDefaultLang] = useState<"vi" | "en" | "zh">("vi");
+  const [defaultDryRun, setDefaultDryRun] = useState(true);
+  const [recentReports, setRecentReports] = useState<{ path: string; name: string; images: number; time: string }[]>([]);
+  const [savedItems, setSavedItems] = useState<{ id: string; title: string; subtitle: string; reportPath?: string }[]>([]);
   const [report, setReport] = useState<CleanReport | null>(null);
   const [reportDir, setReportDir] = useState<string | null>(null);
   const [charts, setCharts] = useState<string[]>([]);
@@ -150,6 +171,16 @@ export default function App() {
       setCharts(res.charts);
       setDupPage(1);
       if (res.report.manifest) setManifestPath(res.report.manifest);
+      setRecentReports((prev) => [
+        {
+          path: `${res.report_dir}/report.json`,
+          name: payload.root.split(/[\\/]/).pop() || payload.root,
+          images: res.report.images_found,
+          time: new Date().toLocaleString("vi-VN"),
+        },
+        ...prev.slice(0, 14),
+      ]);
+      setSection("dataset");
       setTab("stats");
       showToast(
         payload.apply ? "Đã áp dụng Quarantine thành công!" : "Hoàn tất quét Dry-run!",
@@ -180,7 +211,17 @@ export default function App() {
       setCharts(res.charts);
       setDupPage(1);
       if (res.report.manifest) setManifestPath(res.report.manifest);
+      setRecentReports((prev) => [
+        {
+          path: reportPathInput.trim(),
+          name: reportPathInput.trim().split(/[\\/]/).pop() || "report.json",
+          images: res.report.images_found,
+          time: new Date().toLocaleString("vi-VN"),
+        },
+        ...prev.filter((r) => r.path !== reportPathInput.trim()).slice(0, 14),
+      ]);
       setLoadModalOpen(false);
+      setSection("dataset");
       setTab("stats");
       showToast("Đã mở file report.json!");
     } catch (err) {
@@ -261,10 +302,13 @@ export default function App() {
       <div className="mt-6 flex flex-wrap justify-center gap-3">
         <button
           type="button"
-          onClick={() => setTab("scan")}
+          onClick={() => {
+            setSection("upload");
+            setTab("scan");
+          }}
           className="inline-flex items-center gap-2 rounded-xl bg-orange-600 px-5 py-2.5 text-sm font-bold text-white shadow-sm transition hover:bg-orange-700"
         >
-          <FolderOpen className="h-4 w-4" /> Quét dataset ngay
+          <FolderOpen className="h-4 w-4" /> Upload dataset ngay
         </button>
         <button
           type="button"
@@ -325,8 +369,269 @@ export default function App() {
     );
   };
 
+  const renderDatasetSubTabs = () => (
+    <div className="mb-5 flex flex-wrap items-center gap-2 rounded-2xl border border-slate-200/80 bg-white p-2 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+      {DATASET_SUBTABS.map(({ id, label, icon: Icon }) => {
+        const active = tab === id;
+        const badge = badges[id];
+        return (
+          <button
+            key={id}
+            type="button"
+            onClick={() => setTab(id)}
+            className={`inline-flex items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-semibold transition sm:text-sm ${
+              active
+                ? "bg-orange-600 text-white shadow-sm"
+                : "text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+            }`}
+          >
+            <Icon className="h-4 w-4" />
+            <span>{label}</span>
+            {badge !== undefined && (
+              <span
+                className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
+                  active
+                    ? "bg-white/25 text-white"
+                    : "bg-slate-200 text-slate-700 dark:bg-slate-700 dark:text-slate-200"
+                }`}
+              >
+                {badge}
+              </span>
+            )}
+          </button>
+        );
+      })}
+      {report && (
+        <button
+          type="button"
+          onClick={() => {
+            const id = reportDir ?? String(Date.now());
+            if (savedItems.some((s) => s.id === id)) {
+              showToast("Dataset này đã nằm trong Đã lưu.");
+              return;
+            }
+            setSavedItems((prev) => [
+              {
+                id,
+                title: (reportDir ?? "Dataset").split(/[\\/]/).pop() || "Dataset",
+                subtitle: `${report.images_found} ảnh · ${report.duplicate_groups} nhóm trùng`,
+                reportPath: reportDir ? `${reportDir}/report.json` : undefined,
+              },
+              ...prev,
+            ]);
+            showToast("Đã lưu vào mục Đã lưu!");
+          }}
+          className="ml-auto inline-flex items-center gap-1.5 rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+        >
+          <Bookmark className="h-3.5 w-3.5" /> Lưu
+        </button>
+      )}
+    </div>
+  );
+
+  const renderSectionPlaceholder = () => {
+    if (section === "profile") {
+      return (
+        <div className="space-y-5">
+          <div className="flex flex-wrap items-center gap-5 rounded-2xl border border-slate-200/80 bg-white p-6 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+            <div className="flex h-20 w-20 items-center justify-center rounded-2xl bg-gradient-to-br from-orange-500 to-amber-500 text-2xl font-extrabold text-white shadow-md">
+              VC
+            </div>
+            <div className="flex-1">
+              <h2 className="text-2xl font-bold text-slate-900 dark:text-white">Người dùng VisionCleanse</h2>
+              <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+                Phiên làm việc cục bộ · Làm sạch &amp; kiểm tra dataset Computer Vision
+              </p>
+            </div>
+          </div>
+          <div className="grid gap-4 sm:grid-cols-3">
+            <StatCard label="Phiên quét gần đây" value={recentReports.length} icon={Briefcase} accent="bg-orange-50 text-orange-600 dark:bg-orange-500/15 dark:text-orange-400" />
+            <StatCard label="Mục đã lưu" value={savedItems.length} icon={Bookmark} accent="bg-amber-50 text-amber-600 dark:bg-amber-500/15 dark:text-amber-400" />
+            <StatCard label="Ảnh đã quét (phiên hiện tại)" value={report?.images_found ?? 0} icon={ImageIcon} accent="bg-emerald-50 text-emerald-600 dark:bg-emerald-500/15 dark:text-emerald-400" />
+          </div>
+        </div>
+      );
+    }
+
+    if (section === "yourwork") {
+      return (
+        <div className="space-y-5">
+          <div>
+            <h2 className="text-2xl font-bold text-slate-900 dark:text-white">Your Work</h2>
+            <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+              Lịch sử các dataset và báo cáo bạn đã quét hoặc mở trong phiên này.
+            </p>
+          </div>
+          {recentReports.length === 0 ? (
+            emptyState("Chưa có lịch sử làm việc", "Upload dataset hoặc mở report.json để bắt đầu theo dõi công việc của bạn.")
+          ) : (
+            <div className="space-y-3">
+              {recentReports.map((item) => (
+                <div key={`${item.path}-${item.time}`} className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+                  <div>
+                    <p className="font-bold text-slate-800 dark:text-slate-100">{item.name}</p>
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                      {item.images} ảnh · {item.time} · {item.path}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setReportPathInput(item.path);
+                      setLoadModalOpen(true);
+                    }}
+                    className="rounded-xl bg-orange-50 px-3.5 py-2 text-xs font-bold text-orange-700 hover:bg-orange-100 dark:bg-orange-500/15 dark:text-orange-300"
+                  >
+                    Mở lại
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    if (section === "community") {
+      const presets = [
+        { title: "Preset ảnh thực địa (YOLO)", desc: "pHash ≤ 10 · dHash ≤ 10 · near_mode=OR · kiểm tra sức khỏe YOLO", tag: "Phổ biến" },
+        { title: "Preset cắt frame từ video", desc: "pHash ≤ 6 · dHash ≤ 8 · near_mode=AND · tránh gộp nhầm frame liên tiếp", tag: "Video" },
+        { title: "Preset dataset y tế / ảnh chụp giống bố cục", desc: "near_mode=AND · ngưỡng chặt · ưu tiên kiểm tra xung đột nhãn", tag: "Chặt chẽ" },
+      ];
+      return (
+        <div className="space-y-5">
+          <div>
+            <h2 className="text-2xl font-bold text-slate-900 dark:text-white">Cộng đồng</h2>
+            <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+              Tham khảo các preset cấu hình làm sạch dataset được chia sẻ cho nhiều bài toán Computer Vision.
+            </p>
+          </div>
+          <div className="grid gap-4 md:grid-cols-3">
+            {presets.map((p) => (
+              <div key={p.title} className="flex flex-col justify-between rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+                <div>
+                  <span className="inline-block rounded-full bg-orange-50 px-2.5 py-0.5 text-[11px] font-bold text-orange-700 dark:bg-orange-500/15 dark:text-orange-300">
+                    {p.tag}
+                  </span>
+                  <h3 className="mt-3 text-base font-bold text-slate-800 dark:text-slate-100">{p.title}</h3>
+                  <p className="mt-1.5 text-sm text-slate-500 dark:text-slate-400">{p.desc}</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSection("upload");
+                    setTab("scan");
+                  }}
+                  className="mt-4 inline-flex items-center justify-center rounded-xl border border-orange-200 bg-orange-50 px-3 py-2 text-xs font-bold text-orange-700 hover:bg-orange-100 dark:border-orange-500/30 dark:bg-orange-500/10 dark:text-orange-300"
+                >
+                  Thử trong Upload dataset
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      );
+    }
+
+    if (section === "settings") {
+      return (
+        <div className="space-y-5">
+          <div>
+            <h2 className="text-2xl font-bold text-slate-900 dark:text-white">Cài đặt</h2>
+            <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+              Tùy chỉnh giao diện và hành vi mặc định của VisionCleanse.
+            </p>
+          </div>
+          <div className="space-y-4 rounded-2xl border border-slate-200/80 bg-white p-6 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+            <div className="flex items-center justify-between gap-4 border-b border-slate-100 pb-4 dark:border-slate-800">
+              <div>
+                <p className="text-sm font-bold text-slate-800 dark:text-slate-100">Giao diện Sáng / Tối</p>
+                <p className="text-xs text-slate-500 dark:text-slate-400">Nền tối giúp soi ảnh và viền bounding box đỡ mỏi mắt.</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDark((d) => !d)}
+                className="inline-flex items-center gap-2 rounded-xl bg-slate-100 px-4 py-2 text-sm font-semibold text-slate-800 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-100"
+              >
+                {dark ? <Sun className="h-4 w-4 text-amber-500" /> : <Moon className="h-4 w-4 text-indigo-500" />}
+                {dark ? "Chế độ Tối" : "Chế độ Sáng"}
+              </button>
+            </div>
+            <div className="flex items-center justify-between gap-4 border-b border-slate-100 pb-4 dark:border-slate-800">
+              <div>
+                <p className="text-sm font-bold text-slate-800 dark:text-slate-100">Ngôn ngữ mặc định</p>
+                <p className="text-xs text-slate-500 dark:text-slate-400">Áp dụng cho báo cáo CLI và health checks.</p>
+              </div>
+              <select
+                value={defaultLang}
+                onChange={(e) => setDefaultLang(e.target.value as "vi" | "en" | "zh")}
+                className="rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+              >
+                <option value="vi">Tiếng Việt</option>
+                <option value="en">English</option>
+                <option value="zh">中文</option>
+              </select>
+            </div>
+            <div className="flex items-center justify-between gap-4">
+              <div>
+                <p className="text-sm font-bold text-slate-800 dark:text-slate-100">Mặc định Dry-run (an toàn)</p>
+                <p className="text-xs text-slate-500 dark:text-slate-400">Chỉ báo cáo kết quả, không di chuyển file cho tới khi xác nhận.</p>
+              </div>
+              <input
+                type="checkbox"
+                checked={defaultDryRun}
+                onChange={(e) => setDefaultDryRun(e.target.checked)}
+                className="h-5 w-5 accent-orange-600"
+              />
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    if (section === "saved") {
+      return (
+        <div className="space-y-5">
+          <div>
+            <h2 className="text-2xl font-bold text-slate-900 dark:text-white">Đã lưu</h2>
+            <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+              Các dataset và báo cáo bạn đã đánh dấu lưu để xem lại nhanh.
+            </p>
+          </div>
+          {savedItems.length === 0 ? (
+            emptyState("Chưa có mục nào được lưu", "Mở mục Dataset sau khi quét và bấm nút Lưu để ghi nhớ tại đây.")
+          ) : (
+            <div className="space-y-3">
+              {savedItems.map((item) => (
+                <div key={item.id} className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+                  <div>
+                    <p className="font-bold text-slate-800 dark:text-slate-100">{item.title}</p>
+                    <p className="text-xs text-slate-500 dark:text-slate-400">{item.subtitle}</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setSavedItems((prev) => prev.filter((s) => s.id !== item.id))}
+                    className="rounded-xl px-3 py-1.5 text-xs font-semibold text-red-600 hover:bg-red-50 dark:hover:bg-red-500/10"
+                  >
+                    Bỏ lưu
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    return null;
+  };
+
   const renderContent = () => {
-    if (tab === "scan") {
+    if (section === "profile" || section === "yourwork" || section === "community" || section === "settings" || section === "saved") {
+      return renderSectionPlaceholder();
+    }
+
+    if (section === "upload" || tab === "scan") {
       return (
         <ScanForm
           isScanning={isScanning}
@@ -819,7 +1124,10 @@ export default function App() {
             </button>
             <button
               type="button"
-              onClick={() => setTab("stats")}
+              onClick={() => {
+                setSection("dataset");
+                setTab("stats");
+              }}
               className="flex items-center gap-2.5 text-left"
             >
               <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-orange-600 text-white shadow-sm">
@@ -842,13 +1150,13 @@ export default function App() {
                 type="button"
                 onClick={() => setHeaderScanOpen((v) => !v)}
                 className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-sm transition ${
-                  tab === "scan"
+                  section === "upload"
                     ? "bg-orange-50 font-bold text-orange-700 dark:bg-orange-500/15 dark:text-orange-300"
                     : "font-medium text-slate-700 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
                 }`}
               >
-                <FolderOpen className="h-4 w-4" />
-                Quét dataset
+                <UploadCloud className="h-4 w-4" />
+                Upload dataset
                 <ChevronDown
                   className={`h-3.5 w-3.5 transition-transform ${
                     headerScanOpen ? "rotate-180" : ""
@@ -861,6 +1169,7 @@ export default function App() {
                     type="button"
                     onClick={() => {
                       setScanSource("device");
+                      setSection("upload");
                       setTab("scan");
                       setHeaderScanOpen(false);
                       setScanMenuOpen(true);
@@ -874,6 +1183,7 @@ export default function App() {
                     type="button"
                     onClick={() => {
                       setScanSource("drive");
+                      setSection("upload");
                       setTab("scan");
                       setHeaderScanOpen(false);
                       setScanMenuOpen(true);
@@ -922,10 +1232,9 @@ export default function App() {
               </p>
             )}
             <div className="space-y-1">
-              {NAV_ITEMS.map(({ id, label, icon: Icon }) => {
-                const active = tab === id;
-                const badge = badges[id];
-                if (id === "scan") {
+              {SIDEBAR_ITEMS.map(({ id, label, icon: Icon }) => {
+                const active = section === id;
+                if (id === "upload") {
                   return (
                     <div key={id} className="space-y-1">
                       <button
@@ -966,6 +1275,7 @@ export default function App() {
                             type="button"
                             onClick={() => {
                               setScanSource("device");
+                              setSection("upload");
                               setTab("scan");
                             }}
                             className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-xs transition ${
@@ -981,6 +1291,7 @@ export default function App() {
                             type="button"
                             onClick={() => {
                               setScanSource("drive");
+                              setSection("upload");
                               setTab("scan");
                             }}
                             className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-xs transition ${
@@ -997,12 +1308,23 @@ export default function App() {
                     </div>
                   );
                 }
+                const itemBadge =
+                  id === "dataset" && report
+                    ? report.duplicate_groups
+                    : id === "saved" && savedItems.length > 0
+                      ? savedItems.length
+                      : undefined;
                 return (
                   <button
                     key={id}
                     type="button"
                     title={sidebarOpen ? undefined : label}
-                    onClick={() => setTab(id)}
+                    onClick={() => {
+                      setSection(id);
+                      if (id === "dataset" && tab === "scan") {
+                        setTab("stats");
+                      }
+                    }}
                     className={`flex w-full items-center rounded-xl py-2.5 text-sm transition ${
                       sidebarOpen ? "gap-3 px-3.5" : "justify-center px-2"
                     } ${
@@ -1015,7 +1337,7 @@ export default function App() {
                     {sidebarOpen && (
                       <>
                         <span className="flex-1 text-left">{label}</span>
-                        {badge !== undefined && (
+                        {itemBadge !== undefined && (
                           <span
                             className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${
                               active
@@ -1023,7 +1345,7 @@ export default function App() {
                                 : "bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-300"
                             }`}
                           >
-                            {badge}
+                            {itemBadge}
                           </span>
                         )}
                       </>
@@ -1044,7 +1366,10 @@ export default function App() {
           </aside>
 
           <main className="min-w-0 flex-1 p-5 sm:p-7">
-            <div className="mx-auto max-w-6xl">{renderContent()}</div>
+            <div className="mx-auto max-w-6xl">
+              {section === "dataset" && renderDatasetSubTabs()}
+              {renderContent()}
+            </div>
           </main>
         </div>
 

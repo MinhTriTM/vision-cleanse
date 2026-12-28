@@ -1,5 +1,14 @@
 export type ScanSource = "device" | "drive";
 
+export type SidebarSection =
+  | "profile"
+  | "upload"
+  | "dataset"
+  | "yourwork"
+  | "community"
+  | "settings"
+  | "saved";
+
 export type TabId =
   | "stats"
   | "scan"
