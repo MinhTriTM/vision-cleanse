@@ -576,6 +576,262 @@ BEGIN
 END;
 $$;
 
+-- 9.5. Ghi nhận trọn gói một phiên Quét Dry-run trong 1 TRANSACTION
+-- Chống lỗi nửa vời: lỗi ở findings/diagnostics sẽ rollback toàn bộ scan_history.
+CREATE OR REPLACE FUNCTION fn_record_dry_run_scan(
+    p_scan_id           VARCHAR(64),
+    p_user_id           VARCHAR(64),
+    p_dataset_id        VARCHAR(64),
+    p_dataset_name      VARCHAR(200),
+    p_root_path         TEXT,
+    p_report_path       TEXT,
+    p_splits            VARCHAR(120),
+    p_phash_thr         SMALLINT,
+    p_dhash_thr         SMALLINT,
+    p_hash_algo         VARCHAR(10),
+    p_near_mode         VARCHAR(5),
+    p_min_size          INTEGER,
+    p_yolo_enabled      BOOLEAN,
+    p_charts_enabled    BOOLEAN,
+    p_lang              VARCHAR(5),
+    p_is_clean          BOOLEAN,
+    p_images_found      INTEGER,
+    p_unreadable_count  INTEGER,
+    p_duplicate_groups  INTEGER,
+    p_groups_exact      INTEGER,
+    p_groups_near       INTEGER,
+    p_to_quarantine     INTEGER,
+    p_label_conflicts   INTEGER,
+    p_health_errors     INTEGER,
+    p_health_warnings   INTEGER,
+    p_diagnostics_json  JSONB DEFAULT NULL,          -- {"label_files":0,"lines_scanned":0,...}
+    p_findings_json     JSONB DEFAULT '[]'::jsonb,   -- [{"id":"...","severity":"warning","check_code":"...","file_path":"...","detail":"..."}]
+    p_notification_id   VARCHAR(64) DEFAULT NULL
+) RETURNS VARCHAR(64)
+LANGUAGE plpgsql
+AS $$
+DECLARE
+    v_today DATE := (NOW() AT TIME ZONE 'UTC')::DATE;
+    v_title VARCHAR(200);
+    v_body  TEXT;
+BEGIN
+    INSERT INTO scan_history (
+        id, user_id, dataset_id, dataset_name, root_path, report_path,
+        splits, phash_threshold, dhash_threshold, hash_algo, near_mode,
+        min_size, yolo_enabled, charts_enabled, lang, dry_run,
+        is_clean, images_found, images_unreadable_count, duplicate_groups,
+        groups_exact, groups_near, to_quarantine, label_conflicts,
+        health_errors, health_warnings
+    ) VALUES (
+        p_scan_id, p_user_id, p_dataset_id, p_dataset_name, p_root_path, p_report_path,
+        COALESCE(NULLIF(p_splits, ''), 'train,val,test'),
+        p_phash_thr, p_dhash_thr, p_hash_algo, p_near_mode,
+        p_min_size, p_yolo_enabled, p_charts_enabled, p_lang, TRUE,
+        p_is_clean, p_images_found, p_unreadable_count, p_duplicate_groups,
+        p_groups_exact, p_groups_near, p_to_quarantine, p_label_conflicts,
+        p_health_errors, p_health_warnings
+    );
+
+    -- Ghi chẩn đoán nhãn YOLO/COCO (nếu có)
+    IF p_diagnostics_json IS NOT NULL THEN
+        INSERT INTO scan_label_diagnostics (
+            scan_id, label_files, lines_scanned, malformed_lines,
+            empty_label_files, empty_label_rate, unknown_class_ids_json
+        ) VALUES (
+            p_scan_id,
+            COALESCE((p_diagnostics_json->>'label_files')::INTEGER, 0),
+            COALESCE((p_diagnostics_json->>'lines_scanned')::INTEGER, 0),
+            COALESCE((p_diagnostics_json->>'malformed_lines')::INTEGER, 0),
+            COALESCE((p_diagnostics_json->>'empty_label_files')::INTEGER, 0),
+            (p_diagnostics_json->>'empty_label_rate')::NUMERIC(5,2),
+            COALESCE(p_diagnostics_json->'unknown_class_ids', '[]'::jsonb)
+        )
+        ON CONFLICT (scan_id) DO UPDATE SET
+            label_files            = EXCLUDED.label_files,
+            lines_scanned          = EXCLUDED.lines_scanned,
+            malformed_lines        = EXCLUDED.malformed_lines,
+            empty_label_files      = EXCLUDED.empty_label_files,
+            empty_label_rate       = EXCLUDED.empty_label_rate,
+            unknown_class_ids_json = EXCLUDED.unknown_class_ids_json;
+    END IF;
+
+    -- Bulk insert health findings (tránh lỗi N+1 query từ backend)
+    IF jsonb_typeof(p_findings_json) = 'array' AND jsonb_array_length(p_findings_json) > 0 THEN
+        INSERT INTO scan_health_findings (id, scan_id, severity, check_code, check_label, file_path, detail)
+        SELECT
+            f->>'id',
+            p_scan_id,
+            COALESCE(f->>'severity', 'warning'),
+            COALESCE(f->>'check_code', 'unknown'),
+            NULLIF(f->>'check_label', ''),
+            COALESCE(f->>'file_path', ''),
+            COALESCE(f->>'detail', '')
+        FROM jsonb_array_elements(p_findings_json) AS f;
+    END IF;
+
+    -- Cộng dồn hoạt động ngày nguyên tử
+    INSERT INTO user_activity_daily (user_id, activity_date, scans_count)
+    VALUES (p_user_id, v_today, 1)
+    ON CONFLICT (user_id, activity_date) DO UPDATE SET
+        scans_count = user_activity_daily.scans_count + 1;
+
+    -- Tạo thông báo hoàn tất / cảnh báo xung đột nhãn
+    IF p_notification_id IS NOT NULL THEN
+        IF p_label_conflicts > 0 THEN
+            v_title := 'Quét Dry-run có xung đột nhãn cần rà soát';
+            v_body  := p_dataset_name || ': ' || p_label_conflicts::TEXT || ' nhóm xung đột nhãn.';
+        ELSE
+            v_title := 'Hoàn tất quét Dry-run';
+            v_body  := p_dataset_name || ': ' || p_images_found::TEXT || ' ảnh, ' || p_duplicate_groups::TEXT || ' nhóm trùng.';
+        END IF;
+
+        INSERT INTO notifications (id, user_id, type, title, body, target_type, target_id)
+        VALUES (p_notification_id, p_user_id, 'scan', v_title, v_body, 'scan', p_scan_id);
+    END IF;
+
+    RETURN p_scan_id;
+END;
+$$;
+
+-- 9.6. Đăng bài Cộng đồng (kiểm tra quyền RBAC + cập nhật bộ đếm + audit log)
+CREATE OR REPLACE FUNCTION fn_publish_post(
+    p_post_id    VARCHAR(64),
+    p_author_id  VARCHAR(64),
+    p_dataset_id VARCHAR(64),
+    p_title      VARCHAR(240),
+    p_content    TEXT,
+    p_category   VARCHAR(24),
+    p_visibility VARCHAR(16),
+    p_audit_id   VARCHAR(64)
+) RETURNS VARCHAR(64)
+LANGUAGE plpgsql
+AS $$
+DECLARE
+    v_has_perm BOOLEAN;
+    v_today    DATE := (NOW() AT TIME ZONE 'UTC')::DATE;
+BEGIN
+    -- Kiểm tra quyền 'community:publish' ngay tầng DB (phòng thủ chiều sâu)
+    SELECT EXISTS (
+        SELECT 1
+        FROM user_roles ur
+        JOIN role_permissions rp ON rp.role_id = ur.role_id
+        WHERE ur.user_id = p_author_id
+          AND rp.permission_code = 'community:publish'
+    ) INTO v_has_perm;
+
+    IF NOT v_has_perm THEN
+        RAISE EXCEPTION 'USER_FORBIDDEN: tài khoản % không có quyền community:publish', p_author_id
+            USING ERRCODE = '42501';
+    END IF;
+
+    INSERT INTO posts (id, author_id, dataset_id, title, content, category, visibility, status)
+    VALUES (
+        p_post_id,
+        p_author_id,
+        p_dataset_id,
+        BTRIM(p_title),
+        p_content,
+        COALESCE(NULLIF(p_category, ''), 'discussion'),
+        COALESCE(NULLIF(p_visibility, ''), 'public'),
+        'published'
+    );
+
+    -- Cập nhật nguyên tử bộ đếm bài đăng trên Profile
+    INSERT INTO user_profiles (user_id, posts_count, updated_at)
+    VALUES (p_author_id, 1, NOW())
+    ON CONFLICT (user_id) DO UPDATE SET
+        posts_count = user_profiles.posts_count + 1,
+        updated_at  = NOW();
+
+    -- Cộng dồn hoạt động ngày
+    INSERT INTO user_activity_daily (user_id, activity_date, posts_count)
+    VALUES (p_author_id, v_today, 1)
+    ON CONFLICT (user_id, activity_date) DO UPDATE SET
+        posts_count = user_activity_daily.posts_count + 1;
+
+    -- Lưu dấu vết audit log
+    INSERT INTO audit_logs (id, actor_id, action, target_type, target_id, detail_json)
+    VALUES (
+        p_audit_id,
+        p_author_id,
+        'post:publish',
+        'post',
+        p_post_id,
+        jsonb_build_object('category', p_category, 'visibility', p_visibility, 'dataset_id', p_dataset_id)
+    );
+
+    RETURN p_post_id;
+END;
+$$;
+
+-- 9.7. Tìm kiếm người dùng & dataset (có phân quyền ACL, giới hạn RAM, không SELECT *)
+CREATE OR REPLACE FUNCTION fn_search_users_and_datasets(
+    p_query          TEXT,
+    p_viewer_id      VARCHAR(64) DEFAULT NULL,
+    p_limit_per_type INTEGER     DEFAULT 12
+) RETURNS TABLE (
+    result_type TEXT,
+    item_id     VARCHAR(64),
+    title       TEXT,
+    subtitle    TEXT,
+    meta_badge  TEXT,
+    updated_at  TIMESTAMPTZ
+)
+LANGUAGE sql
+STABLE
+AS $$
+    WITH params AS (
+        SELECT
+            '%' || BTRIM(COALESCE(p_query, '')) || '%' AS pattern,
+            LEAST(GREATEST(COALESCE(p_limit_per_type, 12), 1), 50) AS lim
+    ),
+    matched_users AS (
+        SELECT
+            'user'::TEXT                                   AS result_type,
+            u.id                                           AS item_id,
+            u.display_name::TEXT                           AS title,
+            ('@' || u.username)::TEXT                      AS subtitle,
+            u.role::TEXT                                   AS meta_badge,
+            u.updated_at                                   AS updated_at
+        FROM users u
+        CROSS JOIN params p
+        WHERE u.status = 'active'
+          AND (u.username ILIKE p.pattern OR u.display_name ILIKE p.pattern)
+        ORDER BY u.updated_at DESC
+        LIMIT (SELECT lim FROM params)
+    ),
+    matched_datasets AS (
+        SELECT
+            'dataset'::TEXT                                AS result_type,
+            d.id                                           AS item_id,
+            d.title::TEXT                                  AS title,
+            COALESCE(d.author, '')::TEXT                   AS subtitle,
+            d.format::TEXT                                 AS meta_badge,
+            d.updated_at                                   AS updated_at
+        FROM datasets d
+        CROSS JOIN params p
+        WHERE (
+            d.visibility = 'public'
+            OR (p_viewer_id IS NOT NULL AND d.owner_id = p_viewer_id)
+            OR (
+                p_viewer_id IS NOT NULL
+                AND EXISTS (
+                    SELECT 1
+                    FROM dataset_access da
+                    WHERE da.dataset_id = d.id
+                      AND da.user_id = p_viewer_id
+                )
+            )
+        )
+          AND (d.title ILIKE p.pattern OR d.description ILIKE p.pattern OR d.author ILIKE p.pattern)
+        ORDER BY d.updated_at DESC
+        LIMIT (SELECT lim FROM params)
+    )
+    SELECT result_type, item_id, title, subtitle, meta_badge, updated_at FROM matched_users
+    UNION ALL
+    SELECT result_type, item_id, title, subtitle, meta_badge, updated_at FROM matched_datasets;
+$$;
+
 COMMIT;
 
 -- =====================================================================
