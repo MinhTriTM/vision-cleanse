@@ -115,3 +115,113 @@ INSERT OR IGNORE INTO user_activity_daily (
 -- LEFT JOIN user_skills s   ON s.user_id = u.id
 -- WHERE u.id = 'local'
 -- GROUP BY u.id;
+
+-- =====================================================================
+-- Mở rộng quản lý đầy đủ thông tin trên trang Profile kiểu GitHub
+-- (Dataset/dự án ghim, liên kết xã hội, huy hiệu, thống kê theo năm)
+-- =====================================================================
+
+-- 5. Dataset / dự án được ghim trên Profile (tối đa 4-6 mục nổi bật)
+CREATE TABLE IF NOT EXISTS user_pinned_items (
+    id          TEXT PRIMARY KEY,
+    user_id     TEXT NOT NULL,
+    dataset_id  TEXT,                              -- NULL nếu là dự án/repo ngoài
+    title       TEXT NOT NULL,                     -- vd: 'vision-cleanse'
+    description TEXT NOT NULL DEFAULT '',
+    visibility  TEXT NOT NULL DEFAULT 'Public'
+                CHECK (visibility IN ('Public', 'Internal', 'Private')),
+    forked_from TEXT,                              -- vd: 'MinhTriTM/vision-cleanse'
+    tag_label   TEXT NOT NULL DEFAULT 'YOLO',      -- vd: 'Python · YOLO'
+    dot_color   TEXT NOT NULL DEFAULT 'bg-orange-500',
+    target_url  TEXT,
+    sort_order  INTEGER NOT NULL DEFAULT 0,
+    created_at  TEXT NOT NULL DEFAULT (datetime('now')),
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+    FOREIGN KEY (dataset_id) REFERENCES datasets(id) ON DELETE SET NULL
+);
+
+-- 6. Liên kết mạng xã hội / học thuật hiển thị cột trái Profile
+CREATE TABLE IF NOT EXISTS user_social_links (
+    id         TEXT PRIMARY KEY,
+    user_id    TEXT NOT NULL,
+    platform   TEXT NOT NULL
+               CHECK (platform IN ('github', 'orcid', 'facebook', 'linkedin', 'scholar', 'kaggle', 'website')),
+    label      TEXT NOT NULL,                      -- Text hiển thị gọn trên UI
+    url        TEXT NOT NULL,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+
+-- 7. Danh mục huy hiệu (Achievements)
+CREATE TABLE IF NOT EXISTS achievements (
+    id          TEXT PRIMARY KEY,                  -- vd: 'dry-run-safe'
+    title       TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    icon_name   TEXT NOT NULL DEFAULT 'award',
+    badge_color TEXT NOT NULL DEFAULT 'from-orange-500 to-amber-400'
+);
+
+-- 8. Huy hiệu đã mở khóa của từng user
+CREATE TABLE IF NOT EXISTS user_achievements (
+    user_id        TEXT NOT NULL,
+    achievement_id TEXT NOT NULL,
+    level_count    INTEGER NOT NULL DEFAULT 1,     -- Số lần đạt (vd: x2)
+    unlocked_at    TEXT NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (user_id, achievement_id),
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+    FOREIGN KEY (achievement_id) REFERENCES achievements(id) ON DELETE CASCADE
+);
+
+-- 9. Thống kê tổng hợp theo năm (cho bộ lọc 2026 / 2025 & biểu đồ 4 trục)
+CREATE TABLE IF NOT EXISTS user_activity_summary (
+    user_id        TEXT NOT NULL,
+    year           INTEGER NOT NULL,
+    scans_total    INTEGER NOT NULL DEFAULT 0,     -- Trục 'Quét ảnh'
+    dedup_total    INTEGER NOT NULL DEFAULT 0,     -- Trục 'Xử lý trùng'
+    reviews_total  INTEGER NOT NULL DEFAULT 0,     -- Trục 'Kiểm duyệt'
+    posts_total    INTEGER NOT NULL DEFAULT 0,     -- Trục 'Bài đăng'
+    updated_at     TEXT NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (user_id, year),
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_pinned_items_user  ON user_pinned_items(user_id, sort_order ASC);
+CREATE INDEX IF NOT EXISTS idx_social_links_user  ON user_social_links(user_id, sort_order ASC);
+CREATE INDEX IF NOT EXISTS idx_achievements_user  ON user_achievements(user_id);
+
+-- Dữ liệu mẫu mở rộng
+INSERT OR IGNORE INTO user_pinned_items (
+    id, user_id, dataset_id, title, description, visibility, forked_from, tag_label, dot_color, sort_order
+) VALUES
+('pin-1', 'local', NULL, 'vision-cleanse',
+ 'Phát hiện trùng lặp (MD5, pHash, dHash) và ngăn rò rỉ train/val/test cho dataset Computer Vision.',
+ 'Public', 'MinhTriTM/vision-cleanse', 'Python · YOLO', 'bg-orange-500', 1),
+('pin-2', 'local', 'sample-vn-traffic', 'vn-traffic-detection',
+ 'Dataset nhận diện phương tiện giao thông đô thị VN gắn nhãn theo chuẩn YOLOv8.',
+ 'Public', NULL, 'YOLO · 12.4k ảnh', 'bg-amber-500', 2),
+('pin-3', 'local', 'sample-rice-leaf', 'rice-leaf-classifier',
+ 'Phân loại bệnh lá lúa kèm bảng mô tả song ngữ Việt–Anh phục vụ thực nghiệm môn Xử lý ảnh.',
+ 'Public', NULL, 'Classification', 'bg-emerald-500', 3),
+('pin-4', 'local', 'sample-crowdhuman-mini', 'crowdhuman-benchmark',
+ 'Tập kiểm thử mật độ người đông định dạng COCO JSON để đánh giá ngưỡng pHash/dHash.',
+ 'Internal', NULL, 'COCO · JSON', 'bg-sky-500', 4);
+
+INSERT OR IGNORE INTO user_social_links (id, user_id, platform, label, url, sort_order) VALUES
+('soc-1', 'local', 'github',   'github.com/diamondboyy06', 'https://github.com/diamondboyy06', 1),
+('soc-2', 'local', 'linkedin', 'in/le-tuan-kiet-it',       'https://linkedin.com/in/le-tuan-kiet-it', 2);
+
+INSERT OR IGNORE INTO achievements (id, title, description, icon_name, badge_color) VALUES
+('dry-run-safe', 'Dry-run Safe', 'Hoàn thành phiên quét kiểm tra an toàn trước khi quarantine.', 'shield-check', 'from-orange-500 to-amber-400'),
+('clean-streak', 'Clean Streak', 'Duy trì hoạt động làm sạch dataset nhiều ngày liên tiếp.',    'sparkles',     'from-amber-400 to-yellow-300'),
+('contributor',  'Contributor',  'Đóng góp dataset hoặc preset cấu hình cho Cộng đồng.',         'award',        'from-orange-600 to-rose-400');
+
+INSERT OR IGNORE INTO user_achievements (user_id, achievement_id, level_count) VALUES
+('local', 'dry-run-safe', 2),
+('local', 'clean-streak', 1),
+('local', 'contributor',  1);
+
+INSERT OR IGNORE INTO user_activity_summary (
+    user_id, year, scans_total, dedup_total, reviews_total, posts_total
+) VALUES
+('local', 2026, 80, 20, 12, 5),
+('local', 2025, 24, 9,  4,  2);
