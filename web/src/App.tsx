@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   Archive,
   BarChart3,
+  Bell,
   Bookmark,
   Briefcase,
   CheckCircle2,
@@ -17,6 +18,7 @@ import {
   GitCompareArrows,
   HardDrive,
   HeartPulse,
+  Home,
   Image as ImageIcon,
   Menu,
   Moon,
@@ -86,7 +88,8 @@ export default function App() {
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [section, setSection] = useState<SidebarSection>("dataset");
   const [scanMenuOpen, setScanMenuOpen] = useState(false);
-  const [headerScanOpen, setHeaderScanOpen] = useState(false);
+  const [notifOpen, setNotifOpen] = useState(false);
+  const [headerSearch, setHeaderSearch] = useState("");
   const [scanSource, setScanSource] = useState<ScanSource>("device");
   const [tab, setTab] = useState<TabId>("stats");
   const [defaultLang, setDefaultLang] = useState<"vi" | "en" | "zh">("vi");
@@ -1144,62 +1147,129 @@ export default function App() {
             </button>
           </div>
 
-          <nav className="hidden items-center lg:flex">
+          <nav className="hidden items-center gap-1 lg:flex">
+            <button
+              type="button"
+              onClick={() => {
+                setNotifOpen(false);
+                setSection("dataset");
+                setTab("stats");
+              }}
+              className={`inline-flex items-center gap-2 rounded-xl px-3.5 py-2 text-sm transition ${
+                section === "dataset" && tab === "stats"
+                  ? "bg-orange-50 font-bold text-orange-700 dark:bg-orange-500/15 dark:text-orange-300"
+                  : "font-medium text-slate-700 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+              }`}
+            >
+              <Home className="h-4 w-4" />
+              Trang chủ
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setNotifOpen(false);
+                setSection("community");
+              }}
+              className={`inline-flex items-center gap-2 rounded-xl px-3.5 py-2 text-sm transition ${
+                section === "community"
+                  ? "bg-orange-50 font-bold text-orange-700 dark:bg-orange-500/15 dark:text-orange-300"
+                  : "font-medium text-slate-700 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+              }`}
+            >
+              <Users className="h-4 w-4" />
+              Cộng đồng
+            </button>
+          </nav>
+
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              setDupQuery(headerSearch);
+              setDupPage(1);
+              setSection("dataset");
+              setTab("duplicates");
+              setNotifOpen(false);
+            }}
+            className="relative hidden w-64 xl:w-80 md:block"
+          >
+            <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+            <input
+              type="search"
+              value={headerSearch}
+              onChange={(e) => setHeaderSearch(e.target.value)}
+              placeholder="Tìm kiếm ảnh, nhóm trùng, dataset..."
+              className="w-full rounded-full border border-slate-200 bg-slate-100/80 py-2 pl-9 pr-4 text-sm text-slate-800 outline-none transition focus:border-orange-400 focus:bg-white focus:ring-2 focus:ring-orange-500/20 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:focus:bg-slate-900"
+            />
+          </form>
+
+          <div className="flex items-center gap-1.5">
+            <div className="hidden 2xl:block">{statusBadge()}</div>
             <div className="relative">
               <button
                 type="button"
-                onClick={() => setHeaderScanOpen((v) => !v)}
-                className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-sm transition ${
-                  section === "upload"
-                    ? "bg-orange-50 font-bold text-orange-700 dark:bg-orange-500/15 dark:text-orange-300"
-                    : "font-medium text-slate-700 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
-                }`}
+                onClick={() => setNotifOpen((v) => !v)}
+                title="Thông báo"
+                aria-label="Thông báo"
+                className="relative rounded-xl p-2 text-slate-600 transition hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
               >
-                <UploadCloud className="h-4 w-4" />
-                Upload dataset
-                <ChevronDown
-                  className={`h-3.5 w-3.5 transition-transform ${
-                    headerScanOpen ? "rotate-180" : ""
-                  }`}
-                />
+                <Bell className="h-5 w-5" />
+                {report && (report.label_conflicts > 0 || (report.health?.counts?.total ?? 0) > 0) && (
+                  <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-orange-600 ring-2 ring-white dark:ring-slate-900" />
+                )}
               </button>
-              {headerScanOpen && (
-                <div className="absolute left-0 top-full z-40 mt-2 w-56 rounded-2xl border border-slate-200 bg-white p-1.5 shadow-xl dark:border-slate-700 dark:bg-slate-900">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setScanSource("device");
-                      setSection("upload");
-                      setTab("scan");
-                      setHeaderScanOpen(false);
-                      setScanMenuOpen(true);
-                    }}
-                    className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm font-medium text-slate-700 transition hover:bg-orange-50 hover:text-orange-700 dark:text-slate-200 dark:hover:bg-orange-500/15 dark:hover:text-orange-300"
-                  >
-                    <HardDrive className="h-4 w-4 shrink-0" />
-                    Import từ thiết bị
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setScanSource("drive");
-                      setSection("upload");
-                      setTab("scan");
-                      setHeaderScanOpen(false);
-                      setScanMenuOpen(true);
-                    }}
-                    className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm font-medium text-slate-700 transition hover:bg-orange-50 hover:text-orange-700 dark:text-slate-200 dark:hover:bg-orange-500/15 dark:hover:text-orange-300"
-                  >
-                    <Cloud className="h-4 w-4 shrink-0" />
-                    Import từ Google Drive
-                  </button>
+              {notifOpen && (
+                <div className="absolute right-0 top-full z-40 mt-2 w-80 rounded-2xl border border-slate-200 bg-white p-3 shadow-xl dark:border-slate-700 dark:bg-slate-900">
+                  <div className="mb-2 flex items-center justify-between px-1">
+                    <span className="text-sm font-bold text-slate-800 dark:text-slate-100">Thông báo</span>
+                    <button
+                      type="button"
+                      onClick={() => setNotifOpen(false)}
+                      className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  </div>
+                  {!report ? (
+                    <p className="rounded-xl bg-slate-50 px-3 py-4 text-center text-xs text-slate-500 dark:bg-slate-800/60 dark:text-slate-400">
+                      Chưa có thông báo mới. Hãy upload hoặc quét dataset để nhận báo cáo.
+                    </p>
+                  ) : (
+                    <div className="space-y-2 text-xs">
+                      <div className="rounded-xl bg-emerald-50 px-3 py-2 text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-300">
+                        Đã quét <b>{report.images_found}</b> ảnh · {report.duplicate_groups} nhóm trùng lặp.
+                      </div>
+                      {report.label_conflicts > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSection("dataset");
+                            setTab("conflicts");
+                            setNotifOpen(false);
+                          }}
+                          className="block w-full rounded-xl bg-red-50 px-3 py-2 text-left text-red-800 hover:bg-red-100 dark:bg-red-500/15 dark:text-red-300"
+                        >
+                          Phát hiện <b>{report.label_conflicts}</b> nhóm xung đột nhãn cần rà soát tay.
+                        </button>
+                      )}
+                      {(report.health?.counts?.total ?? 0) > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSection("dataset");
+                            setTab("health");
+                            setNotifOpen(false);
+                          }}
+                          className="block w-full rounded-xl bg-amber-50 px-3 py-2 text-left text-amber-900 hover:bg-amber-100 dark:bg-amber-500/15 dark:text-amber-300"
+                        >
+                          Sức khỏe ảnh: <b>{report.health?.counts?.errors ?? 0}</b> lỗi ·{" "}
+                          <b>{report.health?.counts?.warnings ?? 0}</b> cảnh báo.
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </div>
               )}
             </div>
-          </nav>
-
-          <div className="flex items-center gap-2">
-            <div className="hidden sm:block">{statusBadge()}</div>
             <button
               type="button"
               onClick={() => setLoadModalOpen(true)}
