@@ -52,6 +52,7 @@ source = ["src"]
 
 [project.scripts]
 vision-cleanse = "vision_cleanse.cli:main"
+vision-cleanse-worker = "vision_cleanse.worker:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

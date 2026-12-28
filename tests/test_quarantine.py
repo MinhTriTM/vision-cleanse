@@ -9,6 +9,7 @@ from pathlib import Path
 from helpers import gradient
 
 from vision_cleanse import clean
+from vision_cleanse.core import ScanCancelled
 
 
 class TestQuarantine(unittest.TestCase):
@@ -46,6 +47,24 @@ class TestQuarantine(unittest.TestCase):
         self.assertEqual(len(manifest), 1)
         self.assertEqual(manifest[0]["image"], str(self.root / "train" / "cat" / "a.png"))
         self.assertIn("reason", manifest[0])
+
+    def test_cancel_mid_apply_still_writes_manifest_for_moved_files(self):
+        # Second removable duplicate so cancellation lands between moves.
+        shutil.copy(self.root / "train" / "cat" / "a.png",
+                    self.root / "train" / "cat" / "b.png")
+
+        def cancel_after_first_move():
+            manifest = self.qdir / "manifest.json"
+            return manifest.exists() and len(
+                json.loads(manifest.read_text(encoding="utf-8"))) >= 1
+
+        with self.assertRaises(ScanCancelled):
+            clean(self.root, dry_run=False, quarantine_dir=self.qdir,
+                  cancel_check=cancel_after_first_move)
+        manifest = json.loads(
+            (self.qdir / "manifest.json").read_text(encoding="utf-8"))
+        self.assertEqual(len(manifest), 1)
+        self.assertTrue(Path(manifest[0]["quarantined_to"]).exists())
 
     def test_corrupt_file_listed_not_crash(self):
         bad = self.root / "train" / "cat" / "bad.jpg"
