@@ -368,20 +368,6 @@ export default function LandingView({
             >
               {en ? "Workflows" : "Quy trình"}
             </a>
-            <button
-              type="button"
-              onClick={() => {
-                setPage("community");
-                window.scrollTo({ top: 0, behavior: "smooth" });
-              }}
-              className={`border-b-2 pb-0.5 transition ${
-                page === "community"
-                  ? "border-orange-500 font-semibold text-slate-900"
-                  : "border-transparent text-slate-600 hover:text-orange-600"
-              }`}
-            >
-              {en ? "Community" : "Cộng đồng"}
-            </button>
             <a
               href="#integrations"
               onClick={() => setPage("home")}
@@ -396,6 +382,20 @@ export default function LandingView({
             >
               {en ? "Security" : "Bảo mật"}
             </a>
+            <button
+              type="button"
+              onClick={() => {
+                setPage("community");
+                window.scrollTo({ top: 0, behavior: "smooth" });
+              }}
+              className={`border-b-2 pb-0.5 transition ${
+                page === "community"
+                  ? "border-orange-500 font-semibold text-slate-900"
+                  : "border-transparent text-slate-600 hover:text-orange-600"
+              }`}
+            >
+              {en ? "Community" : "Cộng đồng"}
+            </button>
           </nav>
 
           <div className="flex items-center gap-3">
