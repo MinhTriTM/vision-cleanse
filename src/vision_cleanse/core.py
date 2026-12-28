@@ -34,9 +34,9 @@ class ScanCancelled(Exception):
 
     Raised only at safe checkpoints: between files during feature
     extraction, before grouping, and before each quarantine move.
-    Files already moved in apply mode stay moved (manifest of the
-    completed moves is *not* written, so apply-mode cancellation is
-    best-effort — the GUI only cancels dry-run scans by default).
+    Files already moved in apply mode stay moved, and the manifest is
+    rewritten after every completed move, so cancelling mid-apply
+    still leaves a manifest covering exactly the files moved so far.
     """
 
 
@@ -308,6 +308,9 @@ def clean(
             )
             entry.update({"reason": r["reason"], "kept_path": r["kept_path"]})
             manifest.append(entry)
+            # Persist after each move: a cancel (or crash) before the
+            # next file must not leave moved files without a manifest.
+            utils.write_manifest(qdir, manifest)
         report["quarantine_dir"] = str(qdir)
         report["manifest"] = str(utils.write_manifest(qdir, manifest))
 

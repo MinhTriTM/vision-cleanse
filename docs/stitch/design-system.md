@@ -213,7 +213,7 @@ motion:
 
 - **Tone:** Direct, technical, and reassuring — e.g. *"Đã quét 12.480 ảnh · Phát hiện 142 ảnh mờ"* rather than marketing fluff.
 - **Capitalisation:** Sentence case in Vietnamese across headings, buttons, and table headers.
-- **Action Labels:** Clear verb + object in Vietnamese (`Quét dữ liệu`, `Xuất bộ dữ liệu`, `Xóa ảnh lỗi`, `Áp dụng bộ lọc`).
+- **Action Labels:** Clear verb + object in Vietnamese (`Quét dữ liệu`, `Xuất bộ dữ liệu`, `Cách ly ảnh lỗi`, `Áp dụng bộ lọc`).
 - **Numbers & Units:** Use `tabular-nums` for all counts, percentages, and file sizes (`12.480 ảnh`, `98,4%`, `4,2 GB`).
 
 ## Components
