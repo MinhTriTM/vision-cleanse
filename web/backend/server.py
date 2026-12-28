@@ -280,6 +280,16 @@ def _extract_bearer(request: Request) -> str:
     return ""
 
 
+def _require_auth(request: Request):
+    user = _auth_repo.get_user_by_token(_extract_bearer(request))
+    if user is None:
+        raise HTTPException(
+            status_code=401,
+            detail="Vui lòng đăng nhập để thực hiện thao tác thêm/sửa/xóa.",
+        )
+    return user
+
+
 def _decorate_health(report: dict, lang: str = "vi") -> dict:
     """Add human-readable check labels without mutating report.json keys."""
     health = report.get("health") or {}
@@ -322,8 +332,9 @@ def _safe_extract_zip(zip_path: Path, dest_dir: Path) -> int:
 
 
 @app.post("/api/upload-zip")
-async def api_upload_zip(file: UploadFile = File(...)) -> dict[str, Any]:
+async def api_upload_zip(request: Request, file: UploadFile = File(...)) -> dict[str, Any]:
     """Accept a .zip dataset upload, extract safely, and return its root path."""
+    _require_auth(request)
     filename = file.filename or "dataset.zip"
     if not filename.lower().endswith(".zip"):
         raise HTTPException(status_code=400, detail="Chỉ hỗ trợ tải lên file .zip.")
@@ -425,7 +436,10 @@ def api_get_profile(user_id: str) -> dict[str, Any]:
 
 
 @app.put("/api/profiles/{user_id}")
-def api_update_profile(user_id: str, req: UpdateProfileRequest) -> dict[str, Any]:
+def api_update_profile(user_id: str, req: UpdateProfileRequest, request: Request) -> dict[str, Any]:
+    current_user = _require_auth(request)
+    if current_user.id != user_id and current_user.role != "admin":
+        raise HTTPException(status_code=403, detail="Bạn chỉ có thể chỉnh sửa hồ sơ của chính mình.")
     try:
         updated = _profile_service.update_profile(
             user_id,
@@ -442,7 +456,8 @@ def api_update_profile(user_id: str, req: UpdateProfileRequest) -> dict[str, Any
 
 
 @app.post("/api/scan")
-def api_scan(req: ScanRequest) -> dict[str, Any]:
+def api_scan(req: ScanRequest, request: Request) -> dict[str, Any]:
+    _require_auth(request)
     root_path = _assert_path_in_scope(req.root, label="thư mục dataset")
     if not root_path.is_dir():
         raise HTTPException(status_code=400, detail=f"Thư mục dataset không tồn tại: {req.root}")
@@ -609,7 +624,8 @@ def api_quarantine_manifest(req: ManifestRequest) -> dict[str, Any]:
 
 
 @app.post("/api/quarantine/restore")
-def api_quarantine_restore(req: ManifestRequest) -> dict[str, Any]:
+def api_quarantine_restore(req: ManifestRequest, request: Request) -> dict[str, Any]:
+    _require_auth(request)
     path = _assert_path_in_scope(req.manifest_path, label="manifest.json")
     if path.suffix.lower() != ".json":
         raise HTTPException(status_code=400, detail="Chỉ cho phép đọc file .json.")

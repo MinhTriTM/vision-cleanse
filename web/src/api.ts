@@ -8,10 +8,19 @@ import type {
   UserProfileRecord,
 } from "./types";
 
+function authHeaders(): Record<string, string> {
+  const token = localStorage.getItem("vc_auth_token");
+  return token ? { Authorization: `Bearer ${token}` } : {};
+}
+
 async function jsonRequest<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, {
-    headers: { "Content-Type": "application/json", ...(init?.headers ?? {}) },
     ...init,
+    headers: {
+      "Content-Type": "application/json",
+      ...authHeaders(),
+      ...(init?.headers ?? {}),
+    },
   });
   if (!res.ok) {
     let detail = `HTTP ${res.status}`;
@@ -65,6 +74,7 @@ export async function uploadDatasetZip(
   form.append("file", file);
   const res = await fetch("/api/upload-zip", {
     method: "POST",
+    headers: authHeaders(),
     body: form,
   });
   if (!res.ok) {

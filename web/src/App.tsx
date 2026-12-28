@@ -20,6 +20,7 @@ import {
   HeartPulse,
   Home,
   Image as ImageIcon,
+  LogOut,
   Menu,
   Moon,
   RotateCcw,
@@ -108,6 +109,7 @@ export default function App() {
   const [authToken, setAuthToken] = useState<string>(() => localStorage.getItem(TOKEN_STORAGE_KEY) ?? "");
   const [authUser, setAuthUser] = useState<AuthUser | null>(null);
   const [authChecking, setAuthChecking] = useState<boolean>(() => Boolean(localStorage.getItem(TOKEN_STORAGE_KEY)));
+  const [authModalMode, setAuthModalMode] = useState<"login" | "register" | null>(null);
   const [dark, setDark] = useState(false);
 
   useEffect(() => {
@@ -139,7 +141,9 @@ export default function App() {
     localStorage.setItem(TOKEN_STORAGE_KEY, auth.token);
     setAuthToken(auth.token);
     setAuthUser(auth.user);
+    setAuthModalMode(null);
     setSection("home");
+    showToast(`Chào mừng ${auth.user.display_name}!`);
   };
 
   const handleLogout = () => {
@@ -147,7 +151,18 @@ export default function App() {
     localStorage.removeItem(TOKEN_STORAGE_KEY);
     setAuthToken("");
     setAuthUser(null);
+    setSection("home");
     if (token) void logoutAccount(token).catch(() => {});
+    showToast("Đã đăng xuất.");
+  };
+
+  const requireAuth = (action?: () => void) => {
+    if (!authUser) {
+      showToast("Vui lòng đăng nhập để thực hiện thao tác thêm / sửa / xóa.", "err");
+      setAuthModalMode("login");
+      return;
+    }
+    action?.();
   };
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [section, setSection] = useState<SidebarSection>("home");
@@ -851,23 +866,29 @@ export default function App() {
           report={report}
           recentCount={recentReports.length}
           savedCount={savedItems.length}
-          onStartDeviceUpload={() => {
-            setScanSource("device");
-            setSection("upload");
-            setTab("scan");
-            setScanMenuOpen(true);
-          }}
-          onStartDriveUpload={() => {
-            setScanSource("drive");
-            setSection("upload");
-            setTab("scan");
-            setScanMenuOpen(true);
-          }}
+          onStartDeviceUpload={() =>
+            requireAuth(() => {
+              setScanSource("device");
+              setSection("upload");
+              setTab("scan");
+              setScanMenuOpen(true);
+            })
+          }
+          onStartDriveUpload={() =>
+            requireAuth(() => {
+              setScanSource("drive");
+              setSection("upload");
+              setTab("scan");
+              setScanMenuOpen(true);
+            })
+          }
           onOpenCommunity={() => setSection("community")}
-          onOpenDataset={() => {
-            setSection("dataset");
-            setTab("stats");
-          }}
+          onOpenDataset={() =>
+            requireAuth(() => {
+              setSection("dataset");
+              setTab("stats");
+            })
+          }
         />
       );
     }
@@ -1374,8 +1395,14 @@ export default function App() {
     );
   }
 
-  if (!authUser) {
-    return <AuthView onAuthenticated={handleAuthenticated} />;
+  if (authModalMode) {
+    return (
+      <AuthView
+        initialMode={authModalMode}
+        onAuthenticated={handleAuthenticated}
+        onCancel={() => setAuthModalMode(null)}
+      />
+    );
   }
 
   return (
@@ -1467,6 +1494,43 @@ export default function App() {
           </form>
 
           <div className="flex items-center gap-1.5">
+            {authUser ? (
+              <div className="hidden items-center gap-1.5 sm:flex">
+                <button
+                  type="button"
+                  onClick={() => setSection("profile")}
+                  className="rounded-full bg-orange-50 px-3 py-1.5 text-xs font-bold text-orange-700 transition hover:bg-orange-100 dark:bg-orange-500/15 dark:text-orange-300"
+                >
+                  {authUser.display_name}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleLogout}
+                  title="Đăng xuất"
+                  aria-label="Đăng xuất"
+                  className="rounded-xl p-2 text-slate-600 transition hover:bg-red-50 hover:text-red-600 dark:text-slate-300 dark:hover:bg-red-500/10"
+                >
+                  <LogOut className="h-4 w-4" />
+                </button>
+              </div>
+            ) : (
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setAuthModalMode("login")}
+                  className="rounded-xl border border-slate-200 px-3 py-1.5 text-xs font-bold text-slate-700 transition hover:border-orange-300 hover:bg-orange-50 hover:text-orange-700 dark:border-slate-700 dark:text-slate-200"
+                >
+                  Đăng nhập
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAuthModalMode("register")}
+                  className="rounded-xl bg-orange-600 px-3 py-1.5 text-xs font-bold text-white shadow-sm transition hover:bg-orange-700"
+                >
+                  Đăng ký
+                </button>
+              </div>
+            )}
             <div className="relative">
               <button
                 type="button"
@@ -1549,7 +1613,10 @@ export default function App() {
               </p>
             )}
             <div className="space-y-1">
-              {SIDEBAR_ITEMS.map(({ id, label, icon: Icon }) => {
+              {(authUser
+                ? SIDEBAR_ITEMS
+                : SIDEBAR_ITEMS.filter((item) => item.id === "community")
+              ).map(({ id, label, icon: Icon }) => {
                 const active = section === id;
                 if (id === "upload") {
                   return (
@@ -1689,12 +1756,28 @@ export default function App() {
             </div>
 
             {sidebarOpen && (
-              <div className="mt-auto rounded-2xl border border-slate-100 bg-slate-50 p-3.5 text-xs text-slate-600 dark:border-slate-800 dark:bg-slate-800/50 dark:text-slate-400">
-                <div className="mb-1 flex items-center gap-1.5 font-bold text-slate-700 dark:text-slate-200">
-                  <ShieldCheck className="h-4 w-4 text-emerald-600" /> An toàn mặc định
+              authUser ? (
+                <div className="mt-auto rounded-2xl border border-slate-100 bg-slate-50 p-3.5 text-xs text-slate-600 dark:border-slate-800 dark:bg-slate-800/50 dark:text-slate-400">
+                  <div className="mb-1 flex items-center gap-1.5 font-bold text-slate-700 dark:text-slate-200">
+                    <ShieldCheck className="h-4 w-4 text-emerald-600" /> An toàn mặc định
+                  </div>
+                  Luôn chạy Dry-run trước. Khi Apply, file trùng được chuyển vào quarantine kèm manifest.json.
                 </div>
-                Luôn chạy Dry-run trước. Khi Apply, file trùng được chuyển vào quarantine kèm manifest.json.
-              </div>
+              ) : (
+                <div className="mt-auto rounded-2xl border border-orange-200 bg-orange-50 p-3.5 text-xs text-orange-900 dark:border-orange-500/30 dark:bg-orange-500/10 dark:text-orange-200">
+                  <p className="font-bold">Chế độ xem khách</p>
+                  <p className="mt-1 text-[11px] leading-relaxed opacity-90">
+                    Đăng nhập để upload dataset, chỉnh sửa hồ sơ, lưu mục yêu thích và thao tác xóa/khôi phục.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setAuthModalMode("login")}
+                    className="mt-2.5 w-full rounded-xl bg-orange-600 py-1.5 text-xs font-bold text-white hover:bg-orange-700"
+                  >
+                    Đăng nhập ngay
+                  </button>
+                </div>
+              )
             )}
           </aside>
 

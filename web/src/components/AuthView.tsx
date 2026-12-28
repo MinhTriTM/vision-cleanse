@@ -1,14 +1,20 @@
 import { useState, type FormEvent } from "react";
-import { AlertCircle, Eye, EyeOff, Loader2, LogIn, Sparkles, UserPlus } from "lucide-react";
+import { AlertCircle, ArrowLeft, Eye, EyeOff, Loader2, LogIn, Sparkles, UserPlus } from "lucide-react";
 import { loginAccount, registerAccount } from "../api";
 import type { AuthResponse } from "../types";
 
 interface AuthViewProps {
+  initialMode?: "login" | "register";
   onAuthenticated: (auth: AuthResponse) => void;
+  onCancel?: () => void;
 }
 
-export default function AuthView({ onAuthenticated }: AuthViewProps) {
-  const [mode, setMode] = useState<"login" | "register">("login");
+export default function AuthView({
+  initialMode = "login",
+  onAuthenticated,
+  onCancel,
+}: AuthViewProps) {
+  const [mode, setMode] = useState<"login" | "register">(initialMode);
   const [identifier, setIdentifier] = useState("");
   const [username, setUsername] = useState("");
   const [email, setEmail] = useState("");
@@ -39,7 +45,16 @@ export default function AuthView({ onAuthenticated }: AuthViewProps) {
     <div className="flex min-h-screen items-center justify-center bg-[#F6F7F9] px-4 py-10">
       <div className="w-full max-w-md overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-xl">
         {/* Top orange banner */}
-        <div className="bg-gradient-to-br from-orange-600 via-orange-500 to-amber-400 px-8 py-7 text-white">
+        <div className="relative bg-gradient-to-br from-orange-600 via-orange-500 to-amber-400 px-8 py-7 text-white">
+          {onCancel && (
+            <button
+              type="button"
+              onClick={onCancel}
+              className="absolute right-4 top-4 inline-flex items-center gap-1 rounded-full bg-white/20 px-3 py-1 text-xs font-semibold text-white transition hover:bg-white/30"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" /> Quay lại
+            </button>
+          )}
           <div className="mb-3 inline-flex h-11 w-11 items-center justify-center rounded-2xl bg-white/20 backdrop-blur-xs">
             <Sparkles className="h-6 w-6 text-white" />
           </div>
