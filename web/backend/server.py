@@ -24,6 +24,7 @@ import time
 import uuid
 import zipfile
 from collections import defaultdict, deque
+from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
@@ -34,11 +35,27 @@ from pydantic import BaseModel, Field
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 SRC_DIR = REPO_ROOT / "src"
-if str(SRC_DIR) not in sys.path:
-    sys.path.insert(0, str(SRC_DIR))
+for _p in (str(REPO_ROOT), str(SRC_DIR)):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
 
 from vision_cleanse.core import clean  # noqa: E402
 from vision_cleanse.i18n import t  # noqa: E402
+from web.backend.application.profile_service import (  # noqa: E402
+    ProfileNotFoundError,
+    ProfileService,
+)
+from web.backend.domain.profile import ProfileValidationError  # noqa: E402
+from web.backend.infrastructure.sqlite_profile_repo import SqliteProfileRepository  # noqa: E402
+
+DB_PATH = Path(
+    os.environ.get(
+        "VISION_CLEANSE_DB_PATH",
+        str(Path(__file__).resolve().parent / "data" / "vision_cleanse.db"),
+    )
+)
+_profile_repo = SqliteProfileRepository(DB_PATH)
+_profile_service = ProfileService(_profile_repo)
 
 app = FastAPI(title="VisionCleanse API", version="0.3.0")
 
@@ -228,6 +245,13 @@ class ManifestRequest(BaseModel):
     manifest_path: str = Field(..., min_length=1)
 
 
+class UpdateProfileRequest(BaseModel):
+    display_name: str = Field(..., min_length=1, max_length=80)
+    bio: str = Field(default="", max_length=300)
+    location: str = Field(default="", max_length=120)
+    email: str = Field(default="", max_length=160)
+
+
 def _decorate_health(report: dict, lang: str = "vi") -> dict:
     """Add human-readable check labels without mutating report.json keys."""
     health = report.get("health") or {}
@@ -322,6 +346,32 @@ def api_health() -> dict[str, Any]:
         "version": "0.3.0",
         "has_report": _state["report"] is not None,
     }
+
+
+@app.get("/api/profiles/{user_id}")
+def api_get_profile(user_id: str) -> dict[str, Any]:
+    try:
+        profile = _profile_service.get_profile(user_id)
+    except ProfileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return asdict(profile)
+
+
+@app.put("/api/profiles/{user_id}")
+def api_update_profile(user_id: str, req: UpdateProfileRequest) -> dict[str, Any]:
+    try:
+        updated = _profile_service.update_profile(
+            user_id,
+            display_name=req.display_name,
+            bio=req.bio,
+            location=req.location,
+            email=req.email,
+        )
+    except ProfileValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except ProfileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return asdict(updated)
 
 
 @app.post("/api/scan")

@@ -1,4 +1,10 @@
-import type { ManifestEntry, ScanRequest, ScanResponse } from "./types";
+import type {
+  ManifestEntry,
+  ScanRequest,
+  ScanResponse,
+  UpdateProfileRequest,
+  UserProfileRecord,
+} from "./types";
 
 async function jsonRequest<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, {
@@ -70,6 +76,20 @@ export async function uploadDatasetZip(
     throw new Error(detail);
   }
   return (await res.json()) as { root: string; filename: string; files_extracted: number };
+}
+
+export function fetchProfile(userId = "local"): Promise<UserProfileRecord> {
+  return jsonRequest<UserProfileRecord>(`/api/profiles/${encodeURIComponent(userId)}`);
+}
+
+export function updateProfile(
+  payload: UpdateProfileRequest,
+  userId = "local",
+): Promise<UserProfileRecord> {
+  return jsonRequest<UserProfileRecord>(`/api/profiles/${encodeURIComponent(userId)}`, {
+    method: "PUT",
+    body: JSON.stringify(payload),
+  });
 }
 
 export function imageUrl(path: string): string {

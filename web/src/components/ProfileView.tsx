@@ -1,16 +1,18 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   Award,
   BookOpen,
   GitBranch,
   Link2,
+  Loader2,
   Mail,
   MapPin,
   ShieldCheck,
   Sparkles,
   Users,
 } from "lucide-react";
-import type { CleanReport } from "../types";
+import { fetchProfile, updateProfile } from "../api";
+import type { CleanReport, ProfilePinnedItem, UserProfileRecord } from "../types";
 
 interface ProfileViewProps {
   report: CleanReport | null;
@@ -98,15 +100,94 @@ export default function ProfileView({
   onOpenUpload,
 }: ProfileViewProps) {
   const [editing, setEditing] = useState(false);
-  const [displayName, setDisplayName] = useState("Le Tuan Kiet");
-  const [handle] = useState("diamondboyy06 · he/him");
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [feedback, setFeedback] = useState<{ msg: string; kind: "ok" | "err" } | null>(null);
+  const [profile, setProfile] = useState<UserProfileRecord | null>(null);
+  const [displayName, setDisplayName] = useState("Người dùng VisionCleanse");
+  const [handle, setHandle] = useState("vision_user");
   const [bio, setBio] = useState("Làm sạch & kiểm định dataset Computer Vision | Dong Thap University");
   const [location, setLocation] = useState("Cao Lãnh, Đồng Tháp");
   const [email, setEmail] = useState("user@visioncleanse.local");
   const [selectedYear, setSelectedYear] = useState(2026);
 
+  useEffect(() => {
+    let active = true;
+    fetchProfile("local")
+      .then((data) => {
+        if (!active) return;
+        setProfile(data);
+        setDisplayName(data.display_name);
+        setHandle(data.username);
+        setBio(data.bio);
+        setLocation(data.location);
+        setEmail(data.email);
+        if (data.activity_summaries.length > 0) {
+          setSelectedYear(data.activity_summaries[0].year);
+        }
+      })
+      .catch((err) => {
+        if (!active) return;
+        setFeedback({
+          msg: `Chưa kết nối được API SQLite (${err instanceof Error ? err.message : "offline"}) — hiển thị dữ liệu mặc định.`,
+          kind: "err",
+        });
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleSaveProfile = async () => {
+    setSaving(true);
+    setFeedback(null);
+    try {
+      const updated = await updateProfile(
+        { display_name: displayName, bio, location, email },
+        "local",
+      );
+      setProfile(updated);
+      setDisplayName(updated.display_name);
+      setBio(updated.bio);
+      setLocation(updated.location);
+      setEmail(updated.email);
+      setEditing(false);
+      setFeedback({ msg: "Đã lưu hồ sơ vào SQLite thành công!", kind: "ok" });
+    } catch (err) {
+      setFeedback({
+        msg: err instanceof Error ? err.message : "Lỗi khi lưu hồ sơ.",
+        kind: "err",
+      });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const pinnedList: ProfilePinnedItem[] = profile?.pinned_items?.length
+    ? profile.pinned_items
+    : PINNED_ITEMS.map((item, idx) => ({
+        id: `fallback-${idx}`,
+        title: item.name,
+        description: item.desc,
+        visibility: item.badge,
+        forked_from: item.forked,
+        tag_label: item.tag,
+        dot_color: item.dot,
+      }));
+
   const grid = useMemo(() => buildActivityGrid(recentCount + savedCount), [recentCount, savedCount]);
   const totalActions = 128 + recentCount * 12 + savedCount * 4 + (report ? 18 : 0);
+  const followers = profile?.followers_count ?? 12;
+  const following = profile?.following_count ?? 5;
+  const initials = displayName
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(-2)
+    .map((w) => w[0]?.toUpperCase() ?? "")
+    .join("") || "VC";
 
   return (
     <div className="grid gap-8 lg:grid-cols-[290px_minmax(0,1fr)]">
@@ -114,7 +195,7 @@ export default function ProfileView({
       <aside className="space-y-5">
         <div className="relative mx-auto w-56 lg:mx-0 lg:w-64">
           <div className="flex aspect-square w-full items-center justify-center rounded-full border-4 border-orange-200 bg-gradient-to-br from-orange-500 via-orange-400 to-amber-200 text-6xl font-black text-white shadow-lg dark:border-orange-500/40">
-            TK
+            {loading ? <Loader2 className="h-12 w-12 animate-spin" /> : initials}
           </div>
           <span
             title="Đang hoạt động"
@@ -160,10 +241,12 @@ export default function ProfileView({
             />
             <button
               type="button"
-              onClick={() => setEditing(false)}
-              className="w-full rounded-lg bg-orange-600 py-1.5 text-xs font-bold text-white hover:bg-orange-700"
+              disabled={saving}
+              onClick={() => void handleSaveProfile()}
+              className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-orange-600 py-1.5 text-xs font-bold text-white hover:bg-orange-700 disabled:opacity-50"
             >
-              Lưu hồ sơ
+              {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+              {saving ? "Đang lưu..." : "Lưu hồ sơ vào DB"}
             </button>
           </div>
         ) : (
@@ -179,11 +262,23 @@ export default function ProfileView({
           </>
         )}
 
+        {feedback && (
+          <p
+            className={`rounded-xl px-3 py-2 text-xs font-medium ${
+              feedback.kind === "ok"
+                ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300"
+                : "bg-red-50 text-red-700 dark:bg-red-500/15 dark:text-red-300"
+            }`}
+          >
+            {feedback.msg}
+          </p>
+        )}
+
         <div className="flex items-center gap-2 text-sm text-slate-600 dark:text-slate-400">
           <Users className="h-4 w-4 text-slate-400" />
           <span>
-            <b className="text-slate-900 dark:text-white">12</b> follower ·{" "}
-            <b className="text-slate-900 dark:text-white">5</b> following
+            <b className="text-slate-900 dark:text-white">{followers}</b> follower ·{" "}
+            <b className="text-slate-900 dark:text-white">{following}</b> following
           </span>
         </div>
 
@@ -249,9 +344,9 @@ export default function ProfileView({
             </button>
           </div>
           <div className="grid gap-4 md:grid-cols-2">
-            {PINNED_ITEMS.map((item) => (
+            {pinnedList.map((item) => (
               <button
-                key={item.name}
+                key={item.id}
                 type="button"
                 onClick={onOpenDataset}
                 className="flex flex-col justify-between rounded-2xl border border-slate-200/90 bg-white p-4 text-left shadow-xs transition hover:border-orange-300 hover:shadow-md dark:border-slate-800 dark:bg-slate-900 dark:hover:border-orange-500/50"
@@ -260,24 +355,24 @@ export default function ProfileView({
                   <div className="flex items-center justify-between gap-2">
                     <span className="inline-flex items-center gap-1.5 truncate text-sm font-bold text-orange-600 dark:text-orange-400">
                       <BookOpen className="h-4 w-4 shrink-0 text-slate-400" />
-                      {item.name}
+                      {item.title}
                     </span>
                     <span className="shrink-0 rounded-full border border-slate-200 px-2 py-0.5 text-[10px] font-semibold text-slate-500 dark:border-slate-700 dark:text-slate-400">
-                      {item.badge}
+                      {item.visibility}
                     </span>
                   </div>
-                  {item.forked && (
+                  {item.forked_from && (
                     <p className="mt-1 inline-flex items-center gap-1 text-[11px] text-slate-400">
-                      <GitBranch className="h-3 w-3" /> {item.forked}
+                      <GitBranch className="h-3 w-3" /> {item.forked_from}
                     </p>
                   )}
                   <p className="mt-2 line-clamp-2 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
-                    {item.desc}
+                    {item.description}
                   </p>
                 </div>
                 <div className="mt-3 flex items-center gap-2 text-xs font-medium text-slate-500 dark:text-slate-400">
-                  <span className={`h-2.5 w-2.5 rounded-full ${item.dot}`} />
-                  <span>{item.tag}</span>
+                  <span className={`h-2.5 w-2.5 rounded-full ${item.dot_color}`} />
+                  <span>{item.tag_label}</span>
                 </div>
               </button>
             ))}

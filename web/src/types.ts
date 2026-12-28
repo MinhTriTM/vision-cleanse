@@ -132,6 +132,64 @@ export interface DatasetCardData {
   reportPath?: string;
 }
 
+export interface ProfilePinnedItem {
+  id: string;
+  title: string;
+  description: string;
+  visibility: string;
+  forked_from: string | null;
+  tag_label: string;
+  dot_color: string;
+}
+
+export interface ProfileSocialLink {
+  platform: string;
+  label: string;
+  url: string;
+}
+
+export interface ProfileAchievement {
+  id: string;
+  title: string;
+  description: string;
+  icon_name: string;
+  badge_color: string;
+  level_count: number;
+}
+
+export interface ProfileActivitySummary {
+  year: number;
+  scans_total: number;
+  dedup_total: number;
+  reviews_total: number;
+  posts_total: number;
+}
+
+export interface UserProfileRecord {
+  user_id: string;
+  username: string;
+  display_name: string;
+  email: string;
+  bio: string;
+  location: string;
+  followers_count: number;
+  following_count: number;
+  datasets_count: number;
+  posts_count: number;
+  pinned_items: ProfilePinnedItem[];
+  social_links: ProfileSocialLink[];
+  achievements: ProfileAchievement[];
+  skills: string[];
+  activity_summaries: ProfileActivitySummary[];
+}
+
+export interface UpdateProfileRequest {
+  display_name: string;
+  bio: string;
+  location: string;
+  email: string;
+}
+
 export interface ManifestEntry {
   image?: string;
   quarantined_to?: string;
