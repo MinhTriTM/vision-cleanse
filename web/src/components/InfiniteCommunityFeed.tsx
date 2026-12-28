@@ -92,11 +92,6 @@ export default function InfiniteCommunityFeed({
         <h2 className="text-lg font-bold text-slate-900 dark:text-white">
           {en ? "No public community datasets yet" : "Chưa có dataset cộng đồng công khai"}
         </h2>
-        <p className="mt-1 max-w-md text-xs text-slate-500 dark:text-slate-400">
-          {en
-            ? "When members publish real datasets, they will stream here with infinite scroll."
-            : "Khi thành viên đăng tải dataset thật, danh sách sẽ tự tải vô hạn khi bạn cuộn xuống."}
-        </p>
       </div>
     );
   }

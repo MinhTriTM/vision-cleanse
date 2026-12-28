@@ -759,21 +759,16 @@ export default function App() {
 
     if (section === "community") {
       const presets = [
-        { title: "Preset ảnh thực địa (YOLO)", desc: "pHash ≤ 10 · dHash ≤ 10 · near_mode=OR · kiểm tra sức khỏe YOLO", tag: "Phổ biến" },
-        { title: "Preset cắt frame từ video", desc: "pHash ≤ 6 · dHash ≤ 8 · near_mode=AND · tránh gộp nhầm frame liên tiếp", tag: "Video" },
-        { title: "Preset dataset y tế / ảnh chụp giống bố cục", desc: "near_mode=AND · ngưỡng chặt · ưu tiên kiểm tra xung đột nhãn", tag: "Chặt chẽ" },
+        { title: "Preset ảnh thực địa (YOLO)", tag: "Phổ biến" },
+        { title: "Preset cắt frame từ video", tag: "Video" },
+        { title: "Preset dataset y tế / ảnh chụp giống bố cục", tag: "Chặt chẽ" },
       ];
       return (
         <div className="space-y-8">
           <div className="space-y-4">
-            <div>
-              <h2 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
-                Cộng đồng
-              </h2>
-              <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-                Dataset do cộng đồng chia sẻ sẽ hiển thị tại đây khi được đăng lên cơ sở dữ liệu.
-              </p>
-            </div>
+            <h2 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
+              Cộng đồng
+            </h2>
             <InfiniteCommunityFeed
               savedIds={new Set(savedItems.map((s) => s.id))}
               onToggleSave={(ds) => requireAuth(() => toggleSaveCard(ds))}
@@ -804,7 +799,6 @@ export default function App() {
                       {p.tag}
                     </span>
                     <h4 className="mt-3 text-base font-bold text-slate-800 dark:text-slate-100">{p.title}</h4>
-                    <p className="mt-1.5 text-sm text-slate-500 dark:text-slate-400">{p.desc}</p>
                   </div>
                   <button
                     type="button"
