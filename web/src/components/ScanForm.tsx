@@ -7,7 +7,6 @@ import {
   Cloud,
   Copy,
   FileArchive,
-  FolderOpen,
   FolderSearch,
   HardDrive,
   Loader2,
@@ -47,10 +46,10 @@ export default function ScanForm({
   onSubmit,
 }: Props) {
   const [root, setRoot] = useState("");
+  const [uploadedName, setUploadedName] = useState("");
   const [uploading, setUploading] = useState(false);
   const [uploadStatus, setUploadStatus] = useState<{ msg: string; kind: "ok" | "err" } | null>(null);
   const zipInputRef = useRef<HTMLInputElement>(null);
-  const folderInputRef = useRef<HTMLInputElement>(null);
   const [driveUrl, setDriveUrl] = useState("");
   const [driveLocalPath, setDriveLocalPath] = useState("");
   const [copiedColab, setCopiedColab] = useState(false);
@@ -104,8 +103,9 @@ drive.mount('/content/drive')
     try {
       const res = await uploadDatasetZip(file);
       setRoot(res.root);
+      setUploadedName(`${res.filename} (${res.files_extracted} file)`);
       setUploadStatus({
-        msg: `Đã tải lên "${res.filename}" (${res.files_extracted} file). Đường dẫn đã tự điền — bấm Chạy xem trước (Dry-run)!`,
+        msg: `Đã tải lên "${res.filename}" (${res.files_extracted} file). Sẵn sàng — bấm Chạy xem trước (Dry-run)!`,
         kind: "ok",
       });
     } catch (err) {
@@ -117,18 +117,6 @@ drive.mount('/content/drive')
       setUploading(false);
       if (zipInputRef.current) zipInputRef.current.value = "";
     }
-  };
-
-  const handleFolderSelected = (files: FileList | null) => {
-    if (!files || files.length === 0) return;
-    const first = files[0] as File & { webkitRelativePath?: string };
-    const topFolder = first.webkitRelativePath?.split("/")[0] || "dataset";
-    setUploadStatus({
-      msg: `Đã chọn thư mục "${topFolder}" (${files.length} file). Trình duyệt ẩn đường dẫn tuyệt đối — hãy dán đường dẫn đầy đủ vào ô bên dưới hoặc nén .zip để tải trực tiếp.`,
-      kind: "ok",
-    });
-    if (!root.trim()) setRoot(topFolder);
-    if (folderInputRef.current) folderInputRef.current.value = "";
   };
 
   const handleRun = (apply: boolean) => {
@@ -328,7 +316,7 @@ drive.mount('/content/drive')
             </>
           ) : (
             <div className="space-y-4">
-              {/* Hidden file inputs */}
+              {/* Hidden zip input */}
               <input
                 ref={zipInputRef}
                 type="file"
@@ -336,17 +324,9 @@ drive.mount('/content/drive')
                 className="hidden"
                 onChange={(e) => void handleZipChange(e.target.files?.[0])}
               />
-              <input
-                ref={folderInputRef}
-                type="file"
-                multiple
-                webkitdirectory=""
-                className="hidden"
-                onChange={(e) => handleFolderSelected(e.target.files)}
-              />
 
-              {/* Upload / Browse Dropzone */}
-              <div className="flex flex-col items-center justify-center rounded-2xl border-2 border-dashed border-orange-300/80 bg-orange-50/40 px-5 py-7 text-center transition hover:border-orange-500 dark:border-orange-500/40 dark:bg-orange-500/5">
+              {/* Zip Upload Dropzone */}
+              <div className="flex flex-col items-center justify-center rounded-2xl border-2 border-dashed border-orange-300/80 bg-orange-50/40 px-5 py-8 text-center transition hover:border-orange-500 dark:border-orange-500/40 dark:bg-orange-500/5">
                 <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-orange-600 text-white shadow-sm">
                   {uploading ? (
                     <Loader2 className="h-6 w-6 animate-spin" />
@@ -356,33 +336,24 @@ drive.mount('/content/drive')
                 </div>
                 <p className="text-sm font-bold text-slate-800 dark:text-slate-100">
                   {uploading
-                    ? "Đang tải lên và giải nén dataset..."
-                    : "Tải dataset lên từ máy tính"}
+                    ? "Đang tải lên và giải nén file .zip..."
+                    : uploadedName
+                      ? `Đã chọn: ${uploadedName}`
+                      : "Import dataset định dạng .zip"}
                 </p>
                 <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                  Hỗ trợ nén <b>.zip</b> (tối đa 500 MB) hoặc chọn thư mục Classic / YOLO
+                  Chỉ nhận file nén <b>.zip</b> (Classic hoặc YOLO, tối đa 500 MB)
                 </p>
 
-                <div className="mt-4 flex flex-wrap justify-center gap-2.5">
-                  <button
-                    type="button"
-                    disabled={uploading}
-                    onClick={() => zipInputRef.current?.click()}
-                    className="inline-flex items-center gap-2 rounded-xl bg-orange-600 px-4 py-2 text-xs font-bold text-white shadow-sm transition hover:bg-orange-700 disabled:opacity-50"
-                  >
-                    <FileArchive className="h-4 w-4" />
-                    Tải lên file .zip
-                  </button>
-                  <button
-                    type="button"
-                    disabled={uploading}
-                    onClick={() => folderInputRef.current?.click()}
-                    className="inline-flex items-center gap-2 rounded-xl border border-orange-300 bg-white px-4 py-2 text-xs font-bold text-orange-700 transition hover:bg-orange-50 disabled:opacity-50 dark:border-orange-500/40 dark:bg-slate-900 dark:text-orange-300 dark:hover:bg-orange-500/10"
-                  >
-                    <FolderOpen className="h-4 w-4" />
-                    Chọn thư mục
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  disabled={uploading}
+                  onClick={() => zipInputRef.current?.click()}
+                  className="mt-4 inline-flex items-center gap-2 rounded-xl bg-orange-600 px-5 py-2.5 text-xs font-bold text-white shadow-sm transition hover:bg-orange-700 disabled:opacity-50"
+                >
+                  <FileArchive className="h-4 w-4" />
+                  {uploadedName ? "Chọn file .zip khác" : "Tải lên file .zip"}
+                </button>
 
                 {uploadStatus && (
                   <p
@@ -396,19 +367,6 @@ drive.mount('/content/drive')
                   </p>
                 )}
               </div>
-
-              <label className="block">
-                <span className="mb-1.5 block text-xs font-semibold text-slate-600 dark:text-slate-300">
-                  Hoặc dán đường dẫn thư mục gốc dataset (bắt buộc)
-                </span>
-                <input
-                  type="text"
-                  value={root}
-                  onChange={(e) => setRoot(e.target.value)}
-                  placeholder="VD: K:\datasets\my_yolo_dataset"
-                  className="w-full rounded-xl border border-slate-300 bg-slate-50 px-4 py-2.5 text-sm text-slate-900 outline-none transition focus:border-orange-500 focus:bg-white focus:ring-2 focus:ring-orange-500/20 dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:focus:bg-slate-900"
-                />
-              </label>
             </div>
           )}
 
