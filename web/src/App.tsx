@@ -998,14 +998,6 @@ export default function App() {
       if (!report) {
         return (
           <div className="space-y-5">
-            <div>
-              <h2 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
-                Tổng quan VisionCleanse
-              </h2>
-              <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-                Phong cách ViVu App được nâng cấp bằng React + TypeScript + Tailwind CSS.
-              </p>
-            </div>
             {emptyState(
               "Chưa có dữ liệu báo cáo",
               "Chạy quét Dry-run trên thư mục dataset hoặc mở một file report.json đã xuất trước đó.",
