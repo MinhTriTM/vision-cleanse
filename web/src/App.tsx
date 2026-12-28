@@ -109,6 +109,13 @@ export default function App() {
   const [authUser, setAuthUser] = useState<AuthUser | null>(null);
   const [authChecking, setAuthChecking] = useState<boolean>(() => Boolean(localStorage.getItem(TOKEN_STORAGE_KEY)));
   const [authModalMode, setAuthModalMode] = useState<"login" | "register" | null>(null);
+  const [publicLang, setPublicLang] = useState<"vi" | "en">(() =>
+    localStorage.getItem("vc_public_lang") === "en" ? "en" : "vi",
+  );
+  const handlePublicLangChange = (next: "vi" | "en") => {
+    localStorage.setItem("vc_public_lang", next);
+    setPublicLang(next);
+  };
   const [dark, setDark] = useState(false);
 
   useEffect(() => {
@@ -1400,6 +1407,8 @@ export default function App() {
   if (authModalMode) {
     return (
       <AuthView
+        lang={publicLang}
+        onLangChange={handlePublicLangChange}
         initialMode={authModalMode}
         onAuthenticated={handleAuthenticated}
         onCancel={() => setAuthModalMode(null)}
@@ -1410,6 +1419,8 @@ export default function App() {
   if (!authUser) {
     return (
       <LandingView
+        lang={publicLang}
+        onLangChange={handlePublicLangChange}
         onLogin={() => setAuthModalMode("login")}
         onRegister={() => setAuthModalMode("register")}
       />

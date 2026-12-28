@@ -15,6 +15,8 @@ import {
 } from "lucide-react";
 
 interface LandingViewProps {
+  lang: "vi" | "en";
+  onLangChange: (lang: "vi" | "en") => void;
   onLogin: () => void;
   onRegister: () => void;
 }
@@ -276,7 +278,12 @@ function ScrollReveal({
   );
 }
 
-export default function LandingView({ onLogin, onRegister }: LandingViewProps) {
+export default function LandingView({
+  lang,
+  onLangChange,
+  onLogin,
+  onRegister,
+}: LandingViewProps) {
   const [iconIdx, setIconIdx] = useState(0);
   const [activeTab, setActiveTab] = useState<(typeof WORKFLOW_TABS)[number]["id"]>("dedup");
   const [page, setPage] = useState<"home" | "community">("home");
@@ -285,6 +292,7 @@ export default function LandingView({ onLogin, onRegister }: LandingViewProps) {
     y: -400,
     active: false,
   });
+  const en = lang === "en";
 
   useEffect(() => {
     const timer = window.setInterval(() => {
@@ -351,14 +359,14 @@ export default function LandingView({ onLogin, onRegister }: LandingViewProps) {
                   : "border-transparent text-slate-600 hover:text-orange-600"
               }`}
             >
-              Trang chủ
+              {en ? "Home" : "Trang chủ"}
             </button>
             <a
               href="#workflows"
               onClick={() => setPage("home")}
               className="text-slate-600 transition hover:text-orange-600"
             >
-              Quy trình
+              {en ? "Workflows" : "Quy trình"}
             </a>
             <button
               type="button"
@@ -372,41 +380,46 @@ export default function LandingView({ onLogin, onRegister }: LandingViewProps) {
                   : "border-transparent text-slate-600 hover:text-orange-600"
               }`}
             >
-              Cộng đồng
+              {en ? "Community" : "Cộng đồng"}
             </button>
             <a
               href="#integrations"
               onClick={() => setPage("home")}
               className="text-slate-600 transition hover:text-orange-600"
             >
-              Kết nối
+              {en ? "Integrations" : "Kết nối"}
             </a>
             <a
               href="#security"
               onClick={() => setPage("home")}
               className="text-slate-600 transition hover:text-orange-600"
             >
-              Bảo mật
+              {en ? "Security" : "Bảo mật"}
             </a>
           </nav>
 
           <div className="flex items-center gap-3">
-            <span className="hidden text-xs font-medium text-slate-500 sm:inline">
-              Tiếng Việt
-            </span>
+            <button
+              type="button"
+              onClick={() => onLangChange(en ? "vi" : "en")}
+              className="rounded-full border border-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-600 transition hover:border-orange-300 hover:text-orange-600"
+              title="Switch language"
+            >
+              {en ? "EN" : "VI"}
+            </button>
             <button
               type="button"
               onClick={onRegister}
               className="rounded-full bg-slate-900 px-4 py-1.5 text-xs font-bold text-white shadow-sm transition hover:bg-orange-600"
             >
-              Đăng ký
+              {en ? "Sign up" : "Đăng ký"}
             </button>
             <button
               type="button"
               onClick={onLogin}
               className="text-xs font-bold text-slate-700 transition hover:text-orange-600"
             >
-              Đăng nhập
+              {en ? "Log in" : "Đăng nhập"}
             </button>
           </div>
         </div>
@@ -418,14 +431,15 @@ export default function LandingView({ onLogin, onRegister }: LandingViewProps) {
             <div>
               <span className="inline-flex items-center gap-1.5 rounded-full border border-orange-200 bg-orange-50 px-3 py-1 text-xs font-bold text-orange-700">
                 <img src="/logo.png" alt="VisionCleanse" className="h-4 w-4 rounded-sm object-contain" />
-                Chế độ chỉ xem (Khách)
+                {en ? "Read-only mode (Guest)" : "Chế độ chỉ xem (Khách)"}
               </span>
               <h1 className="mt-3 text-3xl font-black tracking-tight text-slate-900 sm:text-4xl">
-                Cộng đồng VisionCleanse
+                {en ? "VisionCleanse Community" : "Cộng đồng VisionCleanse"}
               </h1>
               <p className="mt-2 max-w-2xl text-sm text-slate-500">
-                Bạn đang xem nội dung công khai. Đăng nhập hoặc đăng ký để đăng bài, chia sẻ dataset,
-                lưu mục yêu thích hoặc chỉnh sửa.
+                {en
+                  ? "You are browsing public content in read-only mode. Sign in or sign up to publish, share datasets, bookmark, or edit."
+                  : "Bạn đang xem nội dung công khai. Đăng nhập hoặc đăng ký để đăng bài, chia sẻ dataset, lưu mục yêu thích hoặc chỉnh sửa."}
               </p>
             </div>
             <button
@@ -433,7 +447,7 @@ export default function LandingView({ onLogin, onRegister }: LandingViewProps) {
               onClick={onLogin}
               className="inline-flex items-center gap-2 rounded-full bg-orange-600 px-5 py-2.5 text-xs font-bold text-white shadow-sm transition hover:bg-orange-700"
             >
-              Đăng nhập để tương tác
+              {en ? "Sign in to interact" : "Đăng nhập để tương tác"}
               <ArrowRight className="h-3.5 w-3.5" />
             </button>
           </div>
@@ -500,11 +514,14 @@ export default function LandingView({ onLogin, onRegister }: LandingViewProps) {
           </h1>
 
           <p className="mt-5 text-xl font-bold text-slate-800 sm:text-2xl">
-            Từ dataset lộn xộn đến dữ liệu sạch sẵn sàng huấn luyện.
+            {en
+              ? "From a messy dataset to training-ready data."
+              : "Từ dataset lộn xộn đến dữ liệu sạch sẵn sàng huấn luyện."}
           </p>
           <p className="mx-auto mt-3 max-w-2xl text-sm leading-relaxed text-slate-500 sm:text-base">
-            Phát hiện ảnh trùng lặp (MD5, pHash, dHash), ngăn rò rỉ train/val/test, kiểm tra sức
-            khỏe dataset YOLO/COCO và quản lý quarantine an toàn trên một giao diện duy nhất.
+            {en
+              ? "Detect duplicate images (MD5, pHash, dHash), prevent train/val/test leakage, inspect YOLO/COCO health, and manage quarantine safely in one workspace."
+              : "Phát hiện ảnh trùng lặp (MD5, pHash, dHash), ngăn rò rỉ train/val/test, kiểm tra sức khỏe dataset YOLO/COCO và quản lý quarantine an toàn trên một giao diện duy nhất."}
           </p>
 
           <div className="mt-8 flex flex-col items-center gap-3">
@@ -513,7 +530,7 @@ export default function LandingView({ onLogin, onRegister }: LandingViewProps) {
               onClick={onRegister}
               className="inline-flex items-center gap-2 rounded-full bg-orange-600 px-8 py-3.5 text-sm font-bold text-white shadow-md shadow-orange-500/20 transition hover:bg-orange-700"
             >
-              Bắt đầu miễn phí
+              {en ? "Get started for free" : "Bắt đầu miễn phí"}
               <ArrowRight className="h-4 w-4" />
             </button>
             <button
@@ -521,7 +538,7 @@ export default function LandingView({ onLogin, onRegister }: LandingViewProps) {
               onClick={onLogin}
               className="text-xs font-semibold text-slate-600 underline decoration-slate-300 underline-offset-4 transition hover:text-orange-600"
             >
-              Đã có tài khoản? Đăng nhập ngay
+              {en ? "Already have an account? Log in" : "Đã có tài khoản? Đăng nhập ngay"}
             </button>
           </div>
         </div>
@@ -662,12 +679,14 @@ export default function LandingView({ onLogin, onRegister }: LandingViewProps) {
       <section id="integrations" className="relative z-10 overflow-hidden border-y border-slate-100 bg-slate-50/75 py-20 backdrop-blur-[1px]">
         <ScrollReveal>
         <div className="mx-auto max-w-3xl px-5 text-center">
-          <h2 className="text-3xl font-black tracking-tight text-slate-900 sm:text-4xl">
-            Một không gian. Kết nối mọi công cụ.
-          </h2>
-          <p className="mt-3 text-sm text-slate-500 sm:text-base">
-            Tương thích mượt với định dạng dữ liệu, thư viện xử lý ảnh và nền tảng huấn luyện phổ biến.
-          </p>
+            <h2 className="text-3xl font-black tracking-tight text-slate-900 sm:text-4xl">
+              {en ? "One workspace. Your tools, connected." : "Một không gian. Kết nối mọi công cụ."}
+            </h2>
+            <p className="mt-3 text-sm text-slate-500 sm:text-base">
+              {en
+                ? "Works seamlessly with popular image formats, vision libraries, and training platforms."
+                : "Tương thích mượt với định dạng dữ liệu, thư viện xử lý ảnh và nền tảng huấn luyện phổ biến."}
+            </p>
         </div>
         </ScrollReveal>
 
@@ -740,10 +759,10 @@ export default function LandingView({ onLogin, onRegister }: LandingViewProps) {
       <section className="relative z-10 mx-auto max-w-6xl px-5 pb-20 text-center">
         <ScrollReveal>
         <span className="text-xs font-extrabold uppercase tracking-widest text-orange-600">
-          Bắt đầu ngay
+          {en ? "Get started" : "Bắt đầu ngay"}
         </span>
         <h2 className="mt-2 text-3xl font-black tracking-tight text-slate-900 sm:text-4xl">
-          Dọn dataset nhanh hơn. Huấn luyện chuẩn hơn.
+          {en ? "Clean faster. Train smarter." : "Dọn dataset nhanh hơn. Huấn luyện chuẩn hơn."}
         </h2>
         <div className="mt-7 flex flex-wrap justify-center gap-3">
           <button
@@ -751,14 +770,14 @@ export default function LandingView({ onLogin, onRegister }: LandingViewProps) {
             onClick={onRegister}
             className="rounded-full bg-orange-600 px-8 py-3 text-sm font-bold text-white shadow-md transition hover:bg-orange-700"
           >
-            Tạo tài khoản miễn phí
+            {en ? "Create free account" : "Tạo tài khoản miễn phí"}
           </button>
           <button
             type="button"
             onClick={onLogin}
             className="rounded-full border border-slate-300 bg-white px-8 py-3 text-sm font-bold text-slate-800 transition hover:border-orange-400 hover:text-orange-600"
           >
-            Đăng nhập
+            {en ? "Log in" : "Đăng nhập"}
           </button>
         </div>
         </ScrollReveal>

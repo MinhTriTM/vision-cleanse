@@ -13,6 +13,8 @@ import { loginAccount, registerAccount } from "../api";
 import type { AuthResponse } from "../types";
 
 interface AuthViewProps {
+  lang?: "vi" | "en";
+  onLangChange?: (lang: "vi" | "en") => void;
   initialMode?: "login" | "register";
   onAuthenticated: (auth: AuthResponse) => void;
   onCancel?: () => void;
@@ -49,10 +51,13 @@ function passwordStrength(pwd: string): { label: string; score: number; color: s
 }
 
 export default function AuthView({
+  lang = "vi",
+  onLangChange,
   initialMode = "login",
   onAuthenticated,
   onCancel,
 }: AuthViewProps) {
+  const en = lang === "en";
   const [mode, setMode] = useState<"login" | "register">(initialMode);
   const [identifier, setIdentifier] = useState("");
   const [username, setUsername] = useState("");
@@ -199,12 +204,18 @@ export default function AuthView({
             onClick={onCancel}
             className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-slate-600 transition hover:bg-slate-100 hover:text-slate-900"
           >
-            <ArrowLeft className="h-4 w-4" /> Quay lại
+            <ArrowLeft className="h-4 w-4" /> {en ? "Back" : "Quay lại"}
           </button>
         ) : (
           <span />
         )}
-        <span className="text-xs font-medium text-slate-500">Tiếng Việt</span>
+        <button
+          type="button"
+          onClick={() => onLangChange?.(en ? "vi" : "en")}
+          className="rounded-full border border-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-600 transition hover:border-orange-300 hover:text-orange-600"
+        >
+          {en ? "EN" : "VI"}
+        </button>
       </div>
 
       {/* Centered minimal column */}
@@ -237,7 +248,7 @@ export default function AuthView({
                 : "border-transparent text-slate-500 hover:text-slate-800"
             }`}
           >
-            Đăng ký
+            {en ? "Sign up" : "Đăng ký"}
           </button>
           <button
             type="button"
@@ -248,7 +259,7 @@ export default function AuthView({
                 : "border-transparent text-slate-500 hover:text-slate-800"
             }`}
           >
-            Đăng nhập
+            {en ? "Log in" : "Đăng nhập"}
           </button>
         </div>
 
@@ -283,7 +294,7 @@ export default function AuthView({
         {/* Divider */}
         <div className="my-5 flex items-center gap-3 text-[11px] text-slate-400">
           <div className="h-px flex-1 bg-slate-200" />
-          <span>hoặc</span>
+          <span>{en ? "or" : "hoặc"}</span>
           <div className="h-px flex-1 bg-slate-200" />
         </div>
 
@@ -475,7 +486,7 @@ export default function AuthView({
               onChange={(e) => setRememberMe(e.target.checked)}
               className="h-3.5 w-3.5 rounded accent-orange-600"
             />
-            Ghi nhớ đăng nhập
+            {en ? "Remember me" : "Ghi nhớ đăng nhập"}
           </label>
 
           <button
@@ -484,7 +495,13 @@ export default function AuthView({
             className="mt-1 flex h-11 w-full items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-orange-600 to-amber-500 text-xs font-extrabold uppercase tracking-wider text-white shadow-sm transition hover:brightness-105 disabled:opacity-60"
           >
             {loading && <Loader2 className="h-4 w-4 animate-spin" />}
-            {mode === "login" ? "Bắt đầu" : "Tạo tài khoản"}
+            {mode === "login"
+              ? en
+                ? "Get started"
+                : "Bắt đầu"
+              : en
+                ? "Create account"
+                : "Tạo tài khoản"}
           </button>
 
           {/* Bottom agreement checkboxes */}
