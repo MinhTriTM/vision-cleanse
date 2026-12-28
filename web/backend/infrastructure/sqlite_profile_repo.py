@@ -41,9 +41,62 @@ class SqliteProfileRepository:
         con.execute("PRAGMA foreign_keys = ON;")
         return con
 
+    def _migrate_existing_columns(self, con: sqlite3.Connection) -> None:
+        """Idempotently add newly introduced columns to pre-existing SQLite tables."""
+        migrations: dict[str, list[tuple[str, str]]] = {
+            "user_settings": [
+                ("default_splits", "TEXT NOT NULL DEFAULT 'train,val,test'"),
+                ("default_hash_algo", "TEXT NOT NULL DEFAULT 'md5'"),
+                ("default_min_size", "INTEGER NOT NULL DEFAULT 32"),
+                ("default_yolo", "INTEGER NOT NULL DEFAULT 0"),
+                ("default_charts", "INTEGER NOT NULL DEFAULT 0"),
+            ],
+            "datasets": [
+                ("owner_id", "TEXT"),
+                ("source_type", "TEXT NOT NULL DEFAULT 'device_zip'"),
+                ("visibility", "TEXT NOT NULL DEFAULT 'private'"),
+                ("views_count", "INTEGER NOT NULL DEFAULT 0"),
+                ("usage_count", "INTEGER NOT NULL DEFAULT 0"),
+            ],
+            "scan_history": [
+                ("dataset_id", "TEXT"),
+                ("quarantine_dir", "TEXT"),
+                ("manifest_path", "TEXT"),
+                ("html_report_path", "TEXT"),
+                ("splits", "TEXT NOT NULL DEFAULT 'train,val,test'"),
+                ("phash_threshold", "INTEGER NOT NULL DEFAULT 10"),
+                ("dhash_threshold", "INTEGER NOT NULL DEFAULT 10"),
+                ("hash_algo", "TEXT NOT NULL DEFAULT 'md5'"),
+                ("near_mode", "TEXT NOT NULL DEFAULT 'or'"),
+                ("min_size", "INTEGER NOT NULL DEFAULT 32"),
+                ("yolo_enabled", "INTEGER NOT NULL DEFAULT 0"),
+                ("charts_enabled", "INTEGER NOT NULL DEFAULT 0"),
+                ("lang", "TEXT NOT NULL DEFAULT 'vi'"),
+                ("is_clean", "INTEGER NOT NULL DEFAULT 1"),
+                ("images_unreadable_count", "INTEGER NOT NULL DEFAULT 0"),
+                ("groups_exact", "INTEGER NOT NULL DEFAULT 0"),
+                ("groups_near", "INTEGER NOT NULL DEFAULT 0"),
+                ("to_quarantine", "INTEGER NOT NULL DEFAULT 0"),
+                ("health_errors", "INTEGER NOT NULL DEFAULT 0"),
+                ("health_warnings", "INTEGER NOT NULL DEFAULT 0"),
+            ],
+        }
+        existing_tables = {
+            r[0]
+            for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
+        }
+        for table, cols in migrations.items():
+            if table not in existing_tables:
+                continue
+            current_cols = {r[1] for r in con.execute(f"PRAGMA table_info({table})").fetchall()}
+            for col_name, col_def in cols:
+                if col_name not in current_cols:
+                    con.execute(f"ALTER TABLE {table} ADD COLUMN {col_name} {col_def}")
+
     def _init_schema(self) -> None:
         with self._lock:
             with contextlib.closing(self._connect()) as con:
+                self._migrate_existing_columns(con)
                 for filename in SCHEMA_ORDER:
                     sql_path = self._schema_dir / filename
                     if sql_path.is_file():
@@ -56,6 +109,7 @@ class SqliteProfileRepository:
                 row = con.execute(
                     """
                     SELECT u.id, u.username, u.display_name, COALESCE(u.email, '') AS email,
+                           COALESCE(u.avatar_url, '') AS avatar_url,
                            COALESCE(u.bio, '') AS bio,
                            COALESCE(p.location, '') AS location,
                            COALESCE(p.followers_count, 0) AS followers_count,
@@ -128,6 +182,7 @@ class SqliteProfileRepository:
             following_count=int(row["following_count"]),
             datasets_count=int(row["datasets_count"]),
             posts_count=int(row["posts_count"]),
+            avatar_url=row["avatar_url"],
             pinned_items=[
                 PinnedItem(
                     id=r["id"],
@@ -178,14 +233,24 @@ class SqliteProfileRepository:
                 if existing is None:
                     return None
 
-                con.execute(
-                    """
-                    UPDATE users
-                    SET display_name = ?, bio = ?, email = ?, updated_at = datetime('now')
-                    WHERE id = ?
-                    """,
-                    (update.display_name, update.bio, update.email or None, user_id),
-                )
+                if update.avatar_url is not None:
+                    con.execute(
+                        """
+                        UPDATE users
+                        SET display_name = ?, bio = ?, email = ?, avatar_url = ?, updated_at = datetime('now')
+                        WHERE id = ?
+                        """,
+                        (update.display_name, update.bio, update.email or None, update.avatar_url, user_id),
+                    )
+                else:
+                    con.execute(
+                        """
+                        UPDATE users
+                        SET display_name = ?, bio = ?, email = ?, updated_at = datetime('now')
+                        WHERE id = ?
+                        """,
+                        (update.display_name, update.bio, update.email or None, user_id),
+                    )
                 con.execute(
                     """
                     INSERT INTO user_profiles (user_id, full_name, location, updated_at)

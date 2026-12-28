@@ -20,6 +20,7 @@ class ProfileUpdate:
     bio: str
     location: str
     email: str
+    avatar_url: str | None = None
 
     def __post_init__(self) -> None:
         name = self.display_name.strip()
@@ -32,10 +33,16 @@ class ProfileUpdate:
         email = self.email.strip()
         if email and ("@" not in email or "." not in email.split("@")[-1] or len(email) > 160):
             raise ProfileValidationError("Email không đúng định dạng.")
+        avatar = self.avatar_url.strip() if isinstance(self.avatar_url, str) else None
+        if avatar:
+            is_safe_path = avatar.startswith("/avatars/") or avatar.startswith("/api/avatars/")
+            if not is_safe_path or ".." in avatar or len(avatar) > 255:
+                raise ProfileValidationError("Đường dẫn ảnh đại diện không hợp lệ.")
         object.__setattr__(self, "display_name", name)
         object.__setattr__(self, "bio", self.bio.strip())
         object.__setattr__(self, "location", self.location.strip())
         object.__setattr__(self, "email", email)
+        object.__setattr__(self, "avatar_url", avatar or None)
 
 
 @dataclass
@@ -87,6 +94,7 @@ class UserProfileRecord:
     following_count: int
     datasets_count: int
     posts_count: int
+    avatar_url: str = ""
     pinned_items: list[PinnedItem] = field(default_factory=list)
     social_links: list[SocialLink] = field(default_factory=list)
     achievements: list[AchievementItem] = field(default_factory=list)

@@ -259,6 +259,7 @@ class UpdateProfileRequest(BaseModel):
     bio: str = Field(default="", max_length=300)
     location: str = Field(default="", max_length=120)
     email: str = Field(default="", max_length=160)
+    avatar_url: str | None = Field(default=None, max_length=255)
 
 
 class RegisterRequest(BaseModel):
@@ -605,12 +606,69 @@ def api_update_profile(user_id: str, req: UpdateProfileRequest, request: Request
             bio=req.bio,
             location=req.location,
             email=req.email,
+            avatar_url=req.avatar_url,
         )
     except ProfileValidationError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except ProfileNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     return asdict(updated)
+
+
+AVATARS_DIR = DB_PATH.parent / "avatars"
+AVATARS_DIR.mkdir(parents=True, exist_ok=True)
+MAX_AVATAR_BYTES = 2 * 1024 * 1024  # 2 MB
+
+
+def _detect_image_ext(data: bytes) -> str | None:
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return ".png"
+    if data.startswith(b"\xff\xd8\xff"):
+        return ".jpg"
+    if len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return ".webp"
+    return None
+
+
+@app.post("/api/profiles/{user_id}/avatar")
+async def api_upload_avatar(user_id: str, file: UploadFile, request: Request) -> dict[str, str]:
+    current_user = _require_auth(request)
+    if current_user.id != user_id and current_user.role != "admin":
+        raise HTTPException(status_code=403, detail="Bạn chỉ có thể đổi ảnh đại diện của chính mình.")
+    data = await file.read(MAX_AVATAR_BYTES + 1)
+    if len(data) > MAX_AVATAR_BYTES:
+        raise HTTPException(status_code=413, detail="Ảnh đại diện tối đa 2 MB.")
+    ext = _detect_image_ext(data)
+    if ext is None:
+        raise HTTPException(status_code=400, detail="Chỉ hỗ trợ ảnh PNG, JPG hoặc WebP hợp lệ.")
+    safe_uid = "".join(c for c in user_id if c.isalnum() or c in "_-")[:32] or "user"
+    import secrets as _secrets
+    filename = f"avt_{safe_uid}_{_secrets.token_hex(6)}{ext}"
+    dest = (AVATARS_DIR / filename).resolve()
+    if AVATARS_DIR.resolve() not in dest.parents:
+        raise HTTPException(status_code=400, detail="Tên tệp không hợp lệ.")
+    dest.write_bytes(data)
+    avatar_url = f"/api/avatars/{filename}"
+    existing = _profile_service.get_profile(user_id)
+    _profile_service.update_profile(
+        user_id,
+        display_name=existing.display_name,
+        bio=existing.bio,
+        location=existing.location,
+        email=existing.email,
+        avatar_url=avatar_url,
+    )
+    return {"avatar_url": avatar_url}
+
+
+@app.get("/api/avatars/{filename}")
+def api_get_avatar(filename: str) -> FileResponse:
+    if not filename or "/" in filename or "\\" in filename or ".." in filename:
+        raise HTTPException(status_code=400, detail="Tên tệp không hợp lệ.")
+    target = (AVATARS_DIR / filename).resolve()
+    if AVATARS_DIR.resolve() not in target.parents or not target.is_file():
+        raise HTTPException(status_code=404, detail="Không tìm thấy ảnh đại diện.")
+    return FileResponse(str(target))
 
 
 @app.post("/api/scan")

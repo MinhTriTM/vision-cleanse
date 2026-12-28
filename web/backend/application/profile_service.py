@@ -45,6 +45,7 @@ class ProfileService:
         bio: str,
         location: str,
         email: str,
+        avatar_url: str | None = None,
     ) -> UserProfileRecord:
         normalized_id = user_id.strip()
         if not normalized_id:
@@ -54,6 +55,7 @@ class ProfileService:
             bio=bio,
             location=location,
             email=email,
+            avatar_url=avatar_url,
         )
         updated = self._repo.update_profile(normalized_id, update)
         if updated is None:

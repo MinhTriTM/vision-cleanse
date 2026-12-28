@@ -171,6 +171,7 @@ export interface UserProfileRecord {
   username: string;
   display_name: string;
   email: string;
+  avatar_url?: string;
   bio: string;
   location: string;
   followers_count: number;
@@ -189,6 +190,7 @@ export interface UpdateProfileRequest {
   bio: string;
   location: string;
   email: string;
+  avatar_url?: string;
 }
 
 export interface AuthUser {
@@ -197,6 +199,7 @@ export interface AuthUser {
   email: string;
   display_name: string;
   role: string;
+  avatar_url?: string;
 }
 
 export interface AuthResponse {

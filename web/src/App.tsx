@@ -803,6 +803,9 @@ export default function App() {
             setTab("scan");
             setScanMenuOpen(true);
           }}
+          onAvatarChange={(url) =>
+            setAuthUser((prev) => (prev ? { ...prev, avatar_url: url } : prev))
+          }
         />
       );
     }
@@ -1774,9 +1777,20 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setSection("profile")}
-                  className="rounded-full bg-orange-50 px-3 py-1.5 text-xs font-bold text-orange-700 transition hover:bg-orange-100 dark:bg-orange-500/15 dark:text-orange-300"
+                  className="inline-flex items-center gap-2 rounded-full bg-orange-50 py-1 pl-1 pr-3 text-xs font-bold text-orange-700 transition hover:bg-orange-100 dark:bg-orange-500/15 dark:text-orange-300"
                 >
-                  {authUser.display_name}
+                  {authUser.avatar_url ? (
+                    <img
+                      src={authUser.avatar_url}
+                      alt={authUser.display_name}
+                      className="h-6 w-6 rounded-full object-cover ring-1 ring-orange-200"
+                    />
+                  ) : (
+                    <span className="flex h-6 w-6 items-center justify-center rounded-full bg-orange-600 text-[10px] font-bold text-white">
+                      {authUser.display_name.slice(0, 1).toUpperCase()}
+                    </span>
+                  )}
+                  <span>{authUser.display_name}</span>
                 </button>
               </div>
             ) : (

@@ -140,6 +140,30 @@ export function updateProfile(
   });
 }
 
+export async function uploadProfileAvatar(
+  userId: string,
+  file: File,
+): Promise<{ avatar_url: string }> {
+  const form = new FormData();
+  form.append("file", file);
+  const res = await fetch(`/api/profiles/${encodeURIComponent(userId)}/avatar`, {
+    method: "POST",
+    headers: authHeaders(),
+    body: form,
+  });
+  if (!res.ok) {
+    let detail = `HTTP ${res.status}`;
+    try {
+      const body = (await res.json()) as { detail?: string };
+      if (body.detail) detail = body.detail;
+    } catch {
+      // ignore non-JSON errors
+    }
+    throw new Error(detail);
+  }
+  return (await res.json()) as { avatar_url: string };
+}
+
 export interface CommunityPageResponse {
   items: DatasetCardData[];
   next_cursor: string | null;

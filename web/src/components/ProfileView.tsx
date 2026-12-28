@@ -1,7 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Award,
   BookOpen,
+  Camera,
+  Check,
   CheckCircle2,
   Database,
   GitBranch,
@@ -13,10 +15,25 @@ import {
   MapPin,
   ShieldCheck,
   Sparkles,
+  Upload,
   Users,
+  X,
 } from "lucide-react";
-import { fetchProfile, updateProfile } from "../api";
+import { fetchProfile, updateProfile, uploadProfileAvatar } from "../api";
 import type { AuthUser, CleanReport, UserProfileRecord } from "../types";
+
+const PRESET_AVATARS = [
+  { id: "owl", label: "Cú mèo", url: "/avatars/owl.jpg" },
+  { id: "fox", label: "Cáo", url: "/avatars/fox.jpg" },
+  { id: "cat", label: "Mèo tam thể", url: "/avatars/cat.jpg" },
+  { id: "corgi", label: "Corgi", url: "/avatars/corgi.jpg" },
+  { id: "panda", label: "Gấu trúc", url: "/avatars/panda.jpg" },
+  { id: "rabbit", label: "Thỏ trắng", url: "/avatars/rabbit.jpg" },
+  { id: "bear", label: "Gấu nâu", url: "/avatars/bear.jpg" },
+  { id: "penguin", label: "Cánh cụt", url: "/avatars/penguin.jpg" },
+  { id: "red_panda", label: "Gấu trúc đỏ", url: "/avatars/red_panda.jpg" },
+  { id: "otter", label: "Rái cá", url: "/avatars/otter.jpg" },
+];
 
 interface ProfileViewProps {
   user: AuthUser;
@@ -25,6 +42,7 @@ interface ProfileViewProps {
   savedCount: number;
   onOpenDataset: () => void;
   onOpenUpload: () => void;
+  onAvatarChange?: (avatarUrl: string) => void;
 }
 
 const MONTHS = ["Th1", "Th2", "Th3", "Th4", "Th5", "Th6", "Th7", "Th8", "Th9", "Th10", "Th11", "Th12"];
@@ -55,8 +73,15 @@ export default function ProfileView({
   savedCount,
   onOpenDataset,
   onOpenUpload,
+  onAvatarChange,
 }: ProfileViewProps) {
   const [editing, setEditing] = useState(false);
+  const [avatarModalOpen, setAvatarModalOpen] = useState(false);
+  const [avatarUrl, setAvatarUrl] = useState(user.avatar_url ?? "");
+  const [selectedPreset, setSelectedPreset] = useState(user.avatar_url ?? "");
+  const [avatarBusy, setAvatarBusy] = useState(false);
+  const [avatarError, setAvatarError] = useState("");
+  const avatarInputRef = useRef<HTMLInputElement>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState<{ msg: string; kind: "ok" | "err" } | null>(null);
@@ -78,6 +103,8 @@ export default function ProfileView({
         setBio(data.bio);
         setLocation(data.location);
         setEmail(data.email);
+        setAvatarUrl(data.avatar_url ?? "");
+        setSelectedPreset(data.avatar_url ?? "");
         if (data.activity_summaries.length > 0) {
           setSelectedYear(data.activity_summaries[0].year);
         }
@@ -102,7 +129,7 @@ export default function ProfileView({
     setFeedback(null);
     try {
       const updated = await updateProfile(
-        { display_name: displayName, bio, location, email },
+        { display_name: displayName, bio, location, email, avatar_url: avatarUrl || undefined },
         user.id,
       );
       setProfile(updated);
@@ -110,6 +137,7 @@ export default function ProfileView({
       setBio(updated.bio);
       setLocation(updated.location);
       setEmail(updated.email);
+      setAvatarUrl(updated.avatar_url ?? "");
       setEditing(false);
       setFeedback({ msg: "Đã lưu hồ sơ vào SQLite thành công!", kind: "ok" });
     } catch (err) {
@@ -119,6 +147,56 @@ export default function ProfileView({
       });
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleSavePresetAvatar = async (url: string) => {
+    setAvatarBusy(true);
+    setAvatarError("");
+    try {
+      const updated = await updateProfile(
+        { display_name: displayName, bio, location, email, avatar_url: url },
+        user.id,
+      );
+      const nextUrl = updated.avatar_url ?? url;
+      setProfile(updated);
+      setAvatarUrl(nextUrl);
+      setSelectedPreset(nextUrl);
+      onAvatarChange?.(nextUrl);
+      setAvatarModalOpen(false);
+      setFeedback({ msg: "Đã cập nhật ảnh đại diện!", kind: "ok" });
+    } catch (err) {
+      setAvatarError(err instanceof Error ? err.message : "Không lưu được ảnh đại diện.");
+    } finally {
+      setAvatarBusy(false);
+    }
+  };
+
+  const handleUploadAvatarFile = async (file: File | undefined) => {
+    if (!file) return;
+    if (!["image/png", "image/jpeg", "image/webp"].includes(file.type)) {
+      setAvatarError("Chỉ hỗ trợ ảnh PNG, JPG hoặc WebP.");
+      return;
+    }
+    if (file.size > 2 * 1024 * 1024) {
+      setAvatarError("Ảnh đại diện tối đa 2 MB.");
+      return;
+    }
+    setAvatarBusy(true);
+    setAvatarError("");
+    try {
+      const res = await uploadProfileAvatar(user.id, file);
+      setAvatarUrl(res.avatar_url);
+      setSelectedPreset(res.avatar_url);
+      setProfile((prev) => (prev ? { ...prev, avatar_url: res.avatar_url } : prev));
+      onAvatarChange?.(res.avatar_url);
+      setAvatarModalOpen(false);
+      setFeedback({ msg: "Đã tải lên ảnh đại diện mới!", kind: "ok" });
+    } catch (err) {
+      setAvatarError(err instanceof Error ? err.message : "Tải ảnh lên thất bại.");
+    } finally {
+      setAvatarBusy(false);
+      if (avatarInputRef.current) avatarInputRef.current.value = "";
     }
   };
 
@@ -142,15 +220,46 @@ export default function ProfileView({
       {/* Left Column */}
       <aside className="space-y-5">
         <div className="relative mx-auto w-56 lg:mx-0 lg:w-64">
-          <div className="flex aspect-square w-full items-center justify-center rounded-full border-4 border-orange-200 bg-gradient-to-br from-orange-500 via-orange-400 to-amber-200 text-6xl font-black text-white shadow-lg dark:border-orange-500/40">
-            {loading ? <Loader2 className="h-12 w-12 animate-spin" /> : initials}
-          </div>
-          <span
-            title="Thành viên VisionCleanse"
-            className="absolute bottom-4 right-2 flex h-11 w-11 items-center justify-center overflow-hidden rounded-full border-2 border-orange-200 bg-white shadow-md dark:border-slate-800 dark:bg-slate-900"
+          <button
+            type="button"
+            onClick={() => {
+              setSelectedPreset(avatarUrl);
+              setAvatarError("");
+              setAvatarModalOpen(true);
+            }}
+            title="Chỉnh ảnh đại diện"
+            aria-label="Chỉnh ảnh đại diện"
+            className="group relative flex aspect-square w-full items-center justify-center overflow-hidden rounded-full border-4 border-orange-200 bg-gradient-to-br from-orange-500 via-orange-400 to-amber-200 text-6xl font-black text-white shadow-lg transition hover:border-orange-400 dark:border-orange-500/40"
           >
-            <img src="/logo.png" alt="VisionCleanse" className="h-8 w-8 object-contain" />
-          </span>
+            {loading ? (
+              <Loader2 className="h-12 w-12 animate-spin" />
+            ) : avatarUrl ? (
+              <img
+                src={avatarUrl}
+                alt={displayName}
+                className="h-full w-full object-cover"
+              />
+            ) : (
+              initials
+            )}
+            <span className="absolute inset-0 flex flex-col items-center justify-center gap-1 bg-slate-950/45 text-xs font-bold text-white opacity-0 transition group-hover:opacity-100">
+              <Camera className="h-6 w-6" />
+              Đổi ảnh
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setSelectedPreset(avatarUrl);
+              setAvatarError("");
+              setAvatarModalOpen(true);
+            }}
+            title="Chỉnh ảnh đại diện"
+            aria-label="Chỉnh ảnh đại diện"
+            className="absolute bottom-4 right-2 flex h-11 w-11 items-center justify-center overflow-hidden rounded-full border-2 border-orange-200 bg-white text-orange-600 shadow-md transition hover:scale-105 hover:border-orange-400 dark:border-slate-800 dark:bg-slate-900 dark:text-orange-400"
+          >
+            <Camera className="h-5 w-5" />
+          </button>
         </div>
 
         <div>
@@ -437,6 +546,144 @@ export default function ProfileView({
           </div>
         </section>
       </div>
+
+      {/* Avatar Editor Modal */}
+      {avatarModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs"
+          onClick={() => setAvatarModalOpen(false)}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Chỉnh ảnh đại diện"
+        >
+          <div
+            className="flex max-h-[88vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-900"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4 dark:border-slate-800">
+              <h2 className="text-base font-bold text-slate-900 dark:text-white">
+                Chỉnh ảnh đại diện
+              </h2>
+              <button
+                type="button"
+                onClick={() => setAvatarModalOpen(false)}
+                aria-label="Đóng"
+                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="space-y-5 overflow-y-auto px-5 py-4">
+              {avatarError && (
+                <p className="rounded-xl bg-red-50 px-3 py-2 text-xs font-medium text-red-700 dark:bg-red-500/15 dark:text-red-300">
+                  {avatarError}
+                </p>
+              )}
+
+              {/* Upload custom photo */}
+              <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-dashed border-orange-300 bg-orange-50/40 p-4 dark:border-orange-500/40 dark:bg-orange-500/10">
+                <div className="flex items-center gap-3">
+                  <div className="flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-full border-2 border-orange-200 bg-gradient-to-br from-orange-500 to-amber-200 text-lg font-black text-white">
+                    {selectedPreset ? (
+                      <img src={selectedPreset} alt="Preview" className="h-full w-full object-cover" />
+                    ) : (
+                      initials
+                    )}
+                  </div>
+                  <div>
+                    <p className="text-sm font-bold text-slate-900 dark:text-white">
+                      Tải ảnh từ thiết bị
+                    </p>
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                      PNG, JPG, WebP · Tối đa 2 MB
+                    </p>
+                  </div>
+                </div>
+                <input
+                  ref={avatarInputRef}
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  className="hidden"
+                  onChange={(e) => void handleUploadAvatarFile(e.target.files?.[0])}
+                />
+                <button
+                  type="button"
+                  disabled={avatarBusy}
+                  onClick={() => avatarInputRef.current?.click()}
+                  className="inline-flex items-center gap-2 rounded-xl bg-orange-600 px-4 py-2 text-xs font-bold text-white transition hover:bg-orange-700 disabled:opacity-50"
+                >
+                  {avatarBusy ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Upload className="h-4 w-4" />
+                  )}
+                  Tải ảnh lên
+                </button>
+              </div>
+
+              {/* 10 preset scholarly cartoon animal avatars */}
+              <div>
+                <h3 className="mb-3 text-sm font-bold text-slate-900 dark:text-white">
+                  Hoặc chọn 1 trong 10 avatar có sẵn
+                </h3>
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+                  {PRESET_AVATARS.map((item) => {
+                    const selected = selectedPreset === item.url;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => setSelectedPreset(item.url)}
+                        className={`group relative flex flex-col items-center gap-1.5 rounded-2xl border p-2 transition ${
+                          selected
+                            ? "border-orange-500 bg-orange-50 ring-2 ring-orange-200 dark:bg-orange-500/15 dark:ring-orange-500/40"
+                            : "border-slate-200 bg-white hover:border-orange-300 dark:border-slate-700 dark:bg-slate-800/60"
+                        }`}
+                      >
+                        <div className="relative aspect-square w-full overflow-hidden rounded-full border border-orange-100">
+                          <img
+                            src={item.url}
+                            alt={item.label}
+                            className="h-full w-full object-cover transition group-hover:scale-105"
+                          />
+                          {selected && (
+                            <span className="absolute bottom-1 right-1 flex h-6 w-6 items-center justify-center rounded-full bg-orange-600 text-white shadow-sm">
+                              <Check className="h-3.5 w-3.5" />
+                            </span>
+                          )}
+                        </div>
+                        <span className="text-[11px] font-semibold text-slate-700 dark:text-slate-200">
+                          {item.label}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 border-t border-slate-200 px-5 py-3 dark:border-slate-800">
+              <button
+                type="button"
+                onClick={() => setAvatarModalOpen(false)}
+                className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300"
+              >
+                Hủy
+              </button>
+              <button
+                type="button"
+                disabled={avatarBusy || !selectedPreset}
+                onClick={() => void handleSavePresetAvatar(selectedPreset)}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-orange-600 px-4 py-2 text-xs font-bold text-white transition hover:bg-orange-700 disabled:opacity-50"
+              >
+                {avatarBusy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                Lưu ảnh đại diện
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

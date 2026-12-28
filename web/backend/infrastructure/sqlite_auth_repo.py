@@ -44,6 +44,7 @@ class AuthenticatedUser:
     email: str
     display_name: str
     role: str
+    avatar_url: str = ""
 
 
 def _hash_password(password: str) -> str:
@@ -169,7 +170,8 @@ class SqliteAuthRepository:
             with contextlib.closing(self._connect()) as con:
                 row = con.execute(
                     """
-                    SELECT id, username, COALESCE(email, '') AS email, password_hash, display_name, role
+                    SELECT id, username, COALESCE(email, '') AS email, password_hash, display_name, role,
+                           COALESCE(avatar_url, '') AS avatar_url
                     FROM users
                     WHERE (LOWER(email) = ? OR LOWER(username) = ?) AND status = 'active'
                     """,
@@ -199,6 +201,7 @@ class SqliteAuthRepository:
             email=row["email"],
             display_name=row["display_name"],
             role=row["role"],
+            avatar_url=row["avatar_url"],
         )
 
     def get_user_by_token(self, raw_token: str) -> AuthenticatedUser | None:
@@ -210,7 +213,8 @@ class SqliteAuthRepository:
             with contextlib.closing(self._connect()) as con:
                 row = con.execute(
                     """
-                    SELECT u.id, u.username, COALESCE(u.email, '') AS email, u.display_name, u.role, s.expires_at
+                    SELECT u.id, u.username, COALESCE(u.email, '') AS email, u.display_name, u.role,
+                           COALESCE(u.avatar_url, '') AS avatar_url, s.expires_at
                     FROM user_sessions s
                     JOIN users u ON u.id = s.user_id
                     WHERE s.token_hash = ? AND u.status = 'active'
@@ -229,6 +233,7 @@ class SqliteAuthRepository:
             email=row["email"],
             display_name=row["display_name"],
             role=row["role"],
+            avatar_url=row["avatar_url"],
         )
 
     def logout(self, raw_token: str) -> None:
