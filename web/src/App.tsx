@@ -1294,22 +1294,6 @@ export default function App() {
                 </div>
               )}
             </div>
-            <button
-              type="button"
-              onClick={() => setLoadModalOpen(true)}
-              title="Mở report.json có sẵn"
-              className="rounded-xl p-2 text-slate-600 transition hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
-            >
-              <FileJson className="h-5 w-5" />
-            </button>
-            <button
-              type="button"
-              onClick={() => setDark((d) => !d)}
-              title="Đổi giao diện Sáng / Tối"
-              className="rounded-xl p-2 text-slate-600 transition hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
-            >
-              {dark ? <Sun className="h-5 w-5" /> : <Moon className="h-5 w-5" />}
-            </button>
           </div>
         </header>
 
