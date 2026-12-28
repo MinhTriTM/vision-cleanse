@@ -56,6 +56,7 @@ import LandingView from "./components/LandingView";
 import ProfileView from "./components/ProfileView";
 import ScanForm from "./components/ScanForm";
 import SearchResultsView from "./components/SearchResultsView";
+import ShareDatasetModal from "./components/ShareDatasetModal";
 import TermsModal from "./components/TermsModal";
 import type {
   AuthResponse,
@@ -231,6 +232,7 @@ export default function App() {
   const [savedItems, setSavedItems] = useState<{ id: string; title: string; subtitle: string; reportPath?: string }[]>([]);
   const [myDbDatasets, setMyDbDatasets] = useState<DatasetCardData[]>([]);
   const [visibilityOverrides, setVisibilityOverrides] = useState<Record<string, "private" | "public">>({});
+  const [shareTarget, setShareTarget] = useState<DatasetCardData | null>(null);
   const [report, setReport] = useState<CleanReport | null>(null);
   const [reportDir, setReportDir] = useState<string | null>(null);
   const [charts, setCharts] = useState<string[]>([]);
@@ -741,7 +743,16 @@ export default function App() {
               onDownload={(item) =>
                 showToast(`Chuẩn bị tải nhanh "${item.title}" (${item.sizeLabel})`)
               }
-              onToggleVisibility={(item) => void handleToggleDatasetVisibility(item)}
+              onToggleVisibility={
+                ds.accessLevel === "viewer" || ds.accessLevel === "editor"
+                  ? undefined
+                  : (item) => void handleToggleDatasetVisibility(item)
+              }
+              onShare={
+                ds.accessLevel === "viewer" || ds.accessLevel === "editor"
+                  ? undefined
+                  : (item) => setShareTarget(item)
+              }
             />
           ))}
         </div>
@@ -2388,6 +2399,11 @@ export default function App() {
             />
           </div>
         )}
+        <ShareDatasetModal
+          dataset={shareTarget}
+          onClose={() => setShareTarget(null)}
+          onNotify={showToast}
+        />
         <TermsModal
           open={termsOpen}
           onClose={() => setTermsOpen(false)}

@@ -555,16 +555,18 @@ def api_my_datasets(request: Request) -> dict[str, Any]:
                d.updated_at, d.license, d.is_labeled, d.missing_rate, d.quality_score,
                d.downloads_count, d.stars_count, d.notebooks_count,
                d.source_path, d.report_path, d.visibility,
+               CASE WHEN d.owner_id = ? THEN 'owner' ELSE COALESCE(da.access_level, 'viewer') END AS access_level,
                COALESCE(GROUP_CONCAT(t.tag, ','), '') AS tags_csv
         FROM datasets d
         LEFT JOIN dataset_tags t ON t.dataset_id = d.id
-        WHERE d.owner_id = ?
+        LEFT JOIN dataset_access da ON da.dataset_id = d.id AND da.user_id = ?
+        WHERE d.owner_id = ? OR da.user_id IS NOT NULL
         GROUP BY d.id
         ORDER BY d.updated_at DESC, d.id DESC
     """
     with contextlib.closing(sqlite3.connect(str(DB_PATH), timeout=10.0)) as con:
         con.row_factory = sqlite3.Row
-        rows = con.execute(sql, (user.id,)).fetchall()
+        rows = con.execute(sql, (user.id, user.id, user.id)).fetchall()
 
     items = [
         {
@@ -590,6 +592,7 @@ def api_my_datasets(request: Request) -> dict[str, Any]:
             "path": r["source_path"],
             "reportPath": r["report_path"],
             "visibility": r["visibility"] if r["visibility"] in ("private", "public") else "private",
+            "accessLevel": r["access_level"],
         }
         for r in rows
     ]
@@ -626,6 +629,157 @@ def api_update_dataset_visibility(
         )
         con.commit()
     return {"id": dataset_id, "visibility": req.visibility}
+
+
+class ShareDatasetRequest(BaseModel):
+    identifier: str = Field(..., min_length=1, max_length=160)
+    access_level: Literal["viewer", "editor"] = "viewer"
+
+
+@app.get("/api/datasets/{dataset_id}/shares")
+def api_list_dataset_shares(dataset_id: str, request: Request) -> dict[str, Any]:
+    """List accounts that a dataset is shared with (owner or admin only)."""
+    import contextlib
+    import sqlite3
+
+    user = _require_auth(request)
+    with contextlib.closing(sqlite3.connect(str(DB_PATH), timeout=10.0)) as con:
+        con.row_factory = sqlite3.Row
+        ds = con.execute("SELECT id, owner_id FROM datasets WHERE id = ?", (dataset_id,)).fetchone()
+        if ds is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy dataset.")
+        if ds["owner_id"] != user.id and user.role != "admin":
+            raise HTTPException(status_code=403, detail="Bạn không có quyền xem danh sách chia sẻ của dataset này.")
+        rows = con.execute(
+            """
+            SELECT da.user_id, u.username, u.display_name, da.access_level, da.granted_at
+            FROM dataset_access da
+            JOIN users u ON u.id = da.user_id
+            WHERE da.dataset_id = ? AND u.status = 'active'
+            ORDER BY da.granted_at DESC
+            """,
+            (dataset_id,),
+        ).fetchall()
+    return {
+        "items": [
+            {
+                "user_id": r["user_id"],
+                "username": r["username"],
+                "display_name": r["display_name"],
+                "access_level": r["access_level"],
+                "granted_at": r["granted_at"],
+            }
+            for r in rows
+        ]
+    }
+
+
+@app.post("/api/datasets/{dataset_id}/shares", status_code=201)
+def api_share_dataset(
+    dataset_id: str,
+    req: ShareDatasetRequest,
+    request: Request,
+) -> dict[str, Any]:
+    """Share a dataset with another active account by username or email."""
+    import contextlib
+    import json
+    import secrets as _secrets
+    import sqlite3
+
+    user = _require_auth(request)
+    ident = req.identifier.strip().lower()
+    with contextlib.closing(sqlite3.connect(str(DB_PATH), timeout=10.0)) as con:
+        con.row_factory = sqlite3.Row
+        ds = con.execute("SELECT id, owner_id FROM datasets WHERE id = ?", (dataset_id,)).fetchone()
+        if ds is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy dataset.")
+        if ds["owner_id"] != user.id and user.role != "admin":
+            raise HTTPException(status_code=403, detail="Chỉ chủ sở hữu mới có thể chia sẻ dataset này.")
+
+        target = con.execute(
+            """
+            SELECT id, username, display_name
+            FROM users
+            WHERE (LOWER(username) = ? OR LOWER(email) = ?) AND status = 'active'
+            """,
+            (ident, ident),
+        ).fetchone()
+        if target is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy tài khoản người nhận.")
+        if target["id"] == ds["owner_id"]:
+            raise HTTPException(status_code=400, detail="Không thể chia sẻ dataset cho chính chủ sở hữu.")
+
+        con.execute(
+            """
+            INSERT INTO dataset_access (dataset_id, user_id, access_level, granted_by, granted_at)
+            VALUES (?, ?, ?, ?, datetime('now'))
+            ON CONFLICT(dataset_id, user_id) DO UPDATE SET
+                access_level = excluded.access_level,
+                granted_by = excluded.granted_by,
+                granted_at = datetime('now')
+            """,
+            (dataset_id, target["id"], req.access_level, user.id),
+        )
+        con.execute(
+            """
+            INSERT INTO audit_logs (id, actor_id, action, target_type, target_id, detail_json)
+            VALUES (?, ?, 'dataset:share', 'dataset', ?, ?)
+            """,
+            (
+                f"aud-{_secrets.token_hex(6)}",
+                user.id,
+                dataset_id,
+                json.dumps({"target_user_id": target["id"], "access_level": req.access_level}),
+            ),
+        )
+        con.commit()
+    return {
+        "user_id": target["id"],
+        "username": target["username"],
+        "display_name": target["display_name"],
+        "access_level": req.access_level,
+    }
+
+
+@app.delete("/api/datasets/{dataset_id}/shares/{target_user_id}")
+def api_revoke_dataset_share(
+    dataset_id: str,
+    target_user_id: str,
+    request: Request,
+) -> dict[str, Any]:
+    """Revoke shared access to a dataset from an account."""
+    import contextlib
+    import json
+    import secrets as _secrets
+    import sqlite3
+
+    user = _require_auth(request)
+    with contextlib.closing(sqlite3.connect(str(DB_PATH), timeout=10.0)) as con:
+        con.row_factory = sqlite3.Row
+        ds = con.execute("SELECT id, owner_id FROM datasets WHERE id = ?", (dataset_id,)).fetchone()
+        if ds is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy dataset.")
+        if ds["owner_id"] != user.id and user.role != "admin":
+            raise HTTPException(status_code=403, detail="Chỉ chủ sở hữu mới có thể thu hồi quyền chia sẻ.")
+
+        con.execute(
+            "DELETE FROM dataset_access WHERE dataset_id = ? AND user_id = ?",
+            (dataset_id, target_user_id),
+        )
+        con.execute(
+            """
+            INSERT INTO audit_logs (id, actor_id, action, target_type, target_id, detail_json)
+            VALUES (?, ?, 'dataset:unshare', 'dataset', ?, ?)
+            """,
+            (
+                f"aud-{_secrets.token_hex(6)}",
+                user.id,
+                dataset_id,
+                json.dumps({"target_user_id": target_user_id}),
+            ),
+        )
+        con.commit()
+    return {"ok": True}
 
 
 def _format_bytes(num_bytes: int) -> str:

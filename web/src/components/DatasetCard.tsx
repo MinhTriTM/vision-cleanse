@@ -11,6 +11,7 @@ import {
   HardDrive,
   Lock,
   Scale,
+  Share2,
   Star,
 } from "lucide-react";
 import type { DatasetCardData } from "../types";
@@ -22,6 +23,7 @@ interface DatasetCardProps {
   onViewDetail: (dataset: DatasetCardData) => void;
   onDownload?: (dataset: DatasetCardData) => void;
   onToggleVisibility?: (dataset: DatasetCardData) => void;
+  onShare?: (dataset: DatasetCardData) => void;
 }
 
 export default function DatasetCard({
@@ -31,6 +33,7 @@ export default function DatasetCard({
   onViewDetail,
   onDownload,
   onToggleVisibility,
+  onShare,
 }: DatasetCardProps) {
   const [copied, setCopied] = useState(false);
 
@@ -105,6 +108,11 @@ export default function DatasetCard({
                 <Lock className="h-2.5 w-2.5" />
               )}
               {dataset.visibility === "public" ? "Public" : "Private"}
+            </span>
+          )}
+          {(dataset.accessLevel === "viewer" || dataset.accessLevel === "editor") && (
+            <span className="rounded-full bg-orange-600/90 px-2 py-0.5 text-[10px] font-bold text-white shadow-xs">
+              Được chia sẻ
             </span>
           )}
         </div>
@@ -230,6 +238,17 @@ export default function DatasetCard({
               <Copy className="h-3.5 w-3.5" />
             )}
           </button>
+          {onShare && (
+            <button
+              type="button"
+              onClick={() => onShare(dataset)}
+              title="Chia sẻ cho tài khoản khác"
+              aria-label="Chia sẻ cho tài khoản khác"
+              className="rounded-xl border border-slate-200 p-2 text-slate-600 transition hover:border-orange-300 hover:bg-orange-50 hover:text-orange-700 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+            >
+              <Share2 className="h-3.5 w-3.5" />
+            </button>
+          )}
           {onToggleVisibility && (
             <button
               type="button"

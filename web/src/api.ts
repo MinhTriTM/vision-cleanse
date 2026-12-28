@@ -2,6 +2,7 @@ import type {
   AuthResponse,
   AuthUser,
   DatasetCardData,
+  DatasetShareItem,
   ManifestEntry,
   ScanRequest,
   ScanResponse,
@@ -197,6 +198,37 @@ export function updateDatasetVisibility(
     {
       method: "PATCH",
       body: JSON.stringify({ visibility }),
+    },
+  );
+}
+
+export function fetchDatasetShares(datasetId: string): Promise<{ items: DatasetShareItem[] }> {
+  return jsonRequest<{ items: DatasetShareItem[] }>(
+    `/api/datasets/${encodeURIComponent(datasetId)}/shares`,
+  );
+}
+
+export function shareDatasetWithUser(
+  datasetId: string,
+  payload: { identifier: string; access_level: "viewer" | "editor" },
+): Promise<DatasetShareItem> {
+  return jsonRequest<DatasetShareItem>(
+    `/api/datasets/${encodeURIComponent(datasetId)}/shares`,
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+  );
+}
+
+export function revokeDatasetShare(
+  datasetId: string,
+  targetUserId: string,
+): Promise<{ ok: boolean }> {
+  return jsonRequest<{ ok: boolean }>(
+    `/api/datasets/${encodeURIComponent(datasetId)}/shares/${encodeURIComponent(targetUserId)}`,
+    {
+      method: "DELETE",
     },
   );
 }

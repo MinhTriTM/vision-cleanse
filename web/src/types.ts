@@ -130,8 +130,17 @@ export interface DatasetCardData {
   stars: number;
   notebooks: number;
   visibility?: "private" | "public";
+  accessLevel?: "owner" | "editor" | "viewer";
   path?: string;
   reportPath?: string;
+}
+
+export interface DatasetShareItem {
+  user_id: string;
+  username: string;
+  display_name: string;
+  access_level: "viewer" | "editor";
+  granted_at?: string;
 }
 
 export interface ProfilePinnedItem {
