@@ -1,3 +1,5 @@
+export type ScanSource = "device" | "drive";
+
 export type TabId =
   | "stats"
   | "scan"

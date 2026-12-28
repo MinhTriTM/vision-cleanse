@@ -1,16 +1,39 @@
 import { useState } from "react";
-import { AlertCircle, Archive, FolderSearch, Loader2, Play, SlidersHorizontal } from "lucide-react";
-import type { ScanRequest } from "../types";
+import {
+  AlertCircle,
+  Check,
+  Cloud,
+  Copy,
+  FolderSearch,
+  HardDrive,
+  Loader2,
+  Play,
+  SlidersHorizontal,
+  Archive,
+} from "lucide-react";
+import type { ScanRequest, ScanSource } from "../types";
 
 interface Props {
   isScanning: boolean;
   error: string;
   defaultReportDir: string;
+  source: ScanSource;
+  onSourceChange: (source: ScanSource) => void;
   onSubmit: (payload: ScanRequest) => void;
 }
 
-export default function ScanForm({ isScanning, error, defaultReportDir, onSubmit }: Props) {
+export default function ScanForm({
+  isScanning,
+  error,
+  defaultReportDir,
+  source,
+  onSourceChange,
+  onSubmit,
+}: Props) {
   const [root, setRoot] = useState("");
+  const [driveUrl, setDriveUrl] = useState("");
+  const [driveLocalPath, setDriveLocalPath] = useState("");
+  const [copiedColab, setCopiedColab] = useState(false);
   const [reportDir, setReportDir] = useState(defaultReportDir);
   const [cocoPath, setCocoPath] = useState("");
   const [splits, setSplits] = useState<Record<string, boolean>>({
@@ -31,10 +54,33 @@ export default function ScanForm({ isScanning, error, defaultReportDir, onSubmit
     .filter(([, on]) => on)
     .map(([name]) => name);
 
+  const activeRoot = source === "drive" ? driveLocalPath.trim() : root.trim();
+
+  const colabSnippet = `# Chạy trên Google Colab với Google Drive
+!pip install -q vision-cleanse[charts]
+from google.colab import drive
+drive.mount('/content/drive')
+
+# Thay đường dẫn thư mục dataset của bạn trên Drive:
+!vision-cleanse "/content/drive/MyDrive/your_dataset" \\
+  --splits ${selectedSplits.join(" ") || "train val test"} \\
+  --phash-threshold ${phash} --dhash-threshold ${dhash} \\
+  --near-mode ${nearMode} --hash-algo ${hashAlgo} --lang ${lang}${yolo ? " --yolo" : ""}${charts ? " --charts" : ""}`;
+
+  const copyColab = async () => {
+    try {
+      await navigator.clipboard.writeText(colabSnippet);
+      setCopiedColab(true);
+      window.setTimeout(() => setCopiedColab(false), 2000);
+    } catch {
+      // ignore clipboard errors
+    }
+  };
+
   const handleRun = (apply: boolean) => {
-    if (!root.trim() || selectedSplits.length === 0) return;
+    if (!activeRoot || selectedSplits.length === 0) return;
     onSubmit({
-      root: root.trim(),
+      root: activeRoot,
       splits: selectedSplits,
       phash_threshold: phash,
       dhash_threshold: dhash,
@@ -52,13 +98,42 @@ export default function ScanForm({ isScanning, error, defaultReportDir, onSubmit
 
   return (
     <div className="space-y-5">
-      <div>
-        <h2 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
-          Cấu hình &amp; Quét dataset
-        </h2>
-        <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-          Nhập đường dẫn thư mục dataset (Classic hoặc YOLO) và tinh chỉnh ngưỡng phát hiện trùng lặp.
-        </p>
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h2 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
+            {source === "drive" ? "Import từ Google Drive" : "Import từ thiết bị"}
+          </h2>
+          <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+            {source === "drive"
+              ? "Quét thư mục đồng bộ từ Google Drive hoặc sao chép lệnh chạy trực tiếp trên Google Colab."
+              : "Nhập đường dẫn thư mục dataset (Classic hoặc YOLO) và tinh chỉnh ngưỡng phát hiện trùng lặp."}
+          </p>
+        </div>
+
+        <div className="inline-flex rounded-xl border border-slate-200 bg-white p-1 shadow-sm dark:border-slate-700 dark:bg-slate-900">
+          <button
+            type="button"
+            onClick={() => onSourceChange("device")}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition ${
+              source === "device"
+                ? "bg-orange-600 text-white shadow-sm"
+                : "text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+            }`}
+          >
+            <HardDrive className="h-3.5 w-3.5" /> Thiết bị
+          </button>
+          <button
+            type="button"
+            onClick={() => onSourceChange("drive")}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition ${
+              source === "drive"
+                ? "bg-orange-600 text-white shadow-sm"
+                : "text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+            }`}
+          >
+            <Cloud className="h-3.5 w-3.5" /> Google Drive
+          </button>
+        </div>
       </div>
 
       {isScanning && (
@@ -80,23 +155,85 @@ export default function ScanForm({ isScanning, error, defaultReportDir, onSubmit
       {/* Section 1: Paths */}
       <div className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-sm dark:border-slate-800 dark:bg-slate-900">
         <div className="mb-4 flex items-center gap-2 text-slate-800 dark:text-slate-100">
-          <FolderSearch className="h-5 w-5 text-orange-600" />
-          <h3 className="text-base font-bold">1. Đường dẫn dữ liệu</h3>
+          {source === "drive" ? (
+            <Cloud className="h-5 w-5 text-orange-600" />
+          ) : (
+            <FolderSearch className="h-5 w-5 text-orange-600" />
+          )}
+          <h3 className="text-base font-bold">
+            {source === "drive" ? "1. Nguồn Google Drive" : "1. Đường dẫn dữ liệu trên thiết bị"}
+          </h3>
         </div>
 
         <div className="grid gap-4">
-          <label className="block">
-            <span className="mb-1.5 block text-xs font-semibold text-slate-600 dark:text-slate-300">
-              Thư mục gốc dataset (bắt buộc)
-            </span>
-            <input
-              type="text"
-              value={root}
-              onChange={(e) => setRoot(e.target.value)}
-              placeholder="VD: K:\datasets\my_yolo_dataset"
-              className="w-full rounded-xl border border-slate-300 bg-slate-50 px-4 py-2.5 text-sm text-slate-900 outline-none transition focus:border-orange-500 focus:bg-white focus:ring-2 focus:ring-orange-500/20 dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:focus:bg-slate-900"
-            />
-          </label>
+          {source === "drive" ? (
+            <>
+              <label className="block">
+                <span className="mb-1.5 block text-xs font-semibold text-slate-600 dark:text-slate-300">
+                  Link thư mục Google Drive (lưu tham chiếu / chia sẻ)
+                </span>
+                <input
+                  type="url"
+                  value={driveUrl}
+                  onChange={(e) => setDriveUrl(e.target.value)}
+                  placeholder="https://drive.google.com/drive/folders/..."
+                  className="w-full rounded-xl border border-slate-300 bg-slate-50 px-4 py-2.5 text-sm text-slate-900 outline-none transition focus:border-orange-500 focus:bg-white focus:ring-2 focus:ring-orange-500/20 dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:focus:bg-slate-900"
+                />
+              </label>
+
+              <label className="block">
+                <span className="mb-1.5 block text-xs font-semibold text-slate-600 dark:text-slate-300">
+                  Đường dẫn đã sync trên máy (Google Drive for Desktop — dùng để quét trực tiếp)
+                </span>
+                <input
+                  type="text"
+                  value={driveLocalPath}
+                  onChange={(e) => setDriveLocalPath(e.target.value)}
+                  placeholder="VD: G:\My Drive\datasets\my_yolo_dataset"
+                  className="w-full rounded-xl border border-slate-300 bg-slate-50 px-4 py-2.5 text-sm text-slate-900 outline-none transition focus:border-orange-500 focus:bg-white focus:ring-2 focus:ring-orange-500/20 dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:focus:bg-slate-900"
+                />
+              </label>
+
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 dark:border-slate-700 dark:bg-slate-800/60">
+                <div className="mb-2 flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-slate-700 dark:text-slate-200">
+                    Chưa sync Drive về máy? Copy lệnh chạy nhanh trên Google Colab:
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void copyColab()}
+                    className="inline-flex items-center gap-1 rounded-lg bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 shadow-xs transition hover:bg-slate-100 dark:bg-slate-900 dark:text-slate-200"
+                  >
+                    {copiedColab ? (
+                      <>
+                        <Check className="h-3.5 w-3.5 text-emerald-600" /> Đã copy
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-3.5 w-3.5" /> Copy lệnh
+                      </>
+                    )}
+                  </button>
+                </div>
+                <pre className="overflow-x-auto whitespace-pre-wrap rounded-lg bg-slate-900 p-3 text-[11px] leading-relaxed text-slate-100">
+                  {colabSnippet}
+                </pre>
+              </div>
+            </>
+          ) : (
+            <label className="block">
+              <span className="mb-1.5 block text-xs font-semibold text-slate-600 dark:text-slate-300">
+                Thư mục gốc dataset (bắt buộc)
+              </span>
+              <input
+                type="text"
+                value={root}
+                onChange={(e) => setRoot(e.target.value)}
+                placeholder="VD: K:\datasets\my_yolo_dataset"
+                className="w-full rounded-xl border border-slate-300 bg-slate-50 px-4 py-2.5 text-sm text-slate-900 outline-none transition focus:border-orange-500 focus:bg-white focus:ring-2 focus:ring-orange-500/20 dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:focus:bg-slate-900"
+              />
+            </label>
+          )}
 
           <div className="grid gap-4 md:grid-cols-2">
             <label className="block">
@@ -274,7 +411,7 @@ export default function ScanForm({ isScanning, error, defaultReportDir, onSubmit
         <div className="flex flex-wrap items-center gap-3 border-t border-slate-100 pt-5 dark:border-slate-800">
           <button
             type="button"
-            disabled={isScanning || !root.trim() || selectedSplits.length === 0}
+            disabled={isScanning || !activeRoot || selectedSplits.length === 0}
             onClick={() => handleRun(false)}
             className="inline-flex items-center gap-2 rounded-xl bg-orange-600 px-5 py-2.5 text-sm font-bold text-white shadow-sm transition hover:bg-orange-700 disabled:cursor-not-allowed disabled:opacity-50"
           >
@@ -284,7 +421,7 @@ export default function ScanForm({ isScanning, error, defaultReportDir, onSubmit
 
           <button
             type="button"
-            disabled={isScanning || !root.trim() || selectedSplits.length === 0}
+            disabled={isScanning || !activeRoot || selectedSplits.length === 0}
             onClick={() => handleRun(true)}
             className="inline-flex items-center gap-2 rounded-xl border border-orange-300 bg-white px-5 py-2.5 text-sm font-bold text-orange-700 transition hover:bg-orange-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-orange-500/40 dark:bg-slate-900 dark:text-orange-400 dark:hover:bg-orange-500/10"
           >
