@@ -12,6 +12,7 @@ import {
   GitCompareArrows,
   HeartPulse,
   Image as ImageIcon,
+  Menu,
   Moon,
   RotateCcw,
   Search,
@@ -65,6 +66,7 @@ function StatCard({
 
 export default function App() {
   const [dark, setDark] = useState(false);
+  const [sidebarOpen, setSidebarOpen] = useState(true);
   const [tab, setTab] = useState<TabId>("stats");
   const [report, setReport] = useState<CleanReport | null>(null);
   const [reportDir, setReportDir] = useState<string | null>(null);
@@ -799,23 +801,34 @@ export default function App() {
       <div className="flex min-h-screen flex-col bg-[#F4F5F7] text-slate-900 transition-colors dark:bg-slate-950 dark:text-slate-100">
         {/* Top Header Bar (ViVu App style) */}
         <header className="sticky top-0 z-30 flex h-16 items-center justify-between gap-4 border-b border-slate-200 bg-white/95 px-5 backdrop-blur dark:border-slate-800 dark:bg-slate-900/95">
-          <button
-            type="button"
-            onClick={() => setTab("stats")}
-            className="flex items-center gap-2.5 text-left"
-          >
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-orange-600 text-white shadow-sm">
-              <Sparkles className="h-5 w-5" />
-            </div>
-            <div>
-              <div className="text-base font-extrabold leading-tight text-orange-600 dark:text-orange-400">
-                VisionCleanse
+          <div className="flex items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => setSidebarOpen((open) => !open)}
+              title={sidebarOpen ? "Thu gọn thanh bên" : "Mở rộng thanh bên"}
+              aria-label={sidebarOpen ? "Thu gọn thanh bên" : "Mở rộng thanh bên"}
+              className="hidden h-9 w-9 items-center justify-center rounded-xl text-slate-600 transition hover:bg-slate-100 md:inline-flex dark:text-slate-300 dark:hover:bg-slate-800"
+            >
+              <Menu className="h-5 w-5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setTab("stats")}
+              className="flex items-center gap-2.5 text-left"
+            >
+              <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-orange-600 text-white shadow-sm">
+                <Sparkles className="h-5 w-5" />
               </div>
-              <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                Làm sạch dataset CV
+              <div>
+                <div className="text-base font-extrabold leading-tight text-orange-600 dark:text-orange-400">
+                  VisionCleanse
+                </div>
+                <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                  Làm sạch dataset CV
+                </div>
               </div>
-            </div>
-          </button>
+            </button>
+          </div>
 
           <nav className="hidden items-center gap-1 lg:flex">
             {HEADER_TABS.map((id) => {
@@ -863,10 +876,16 @@ export default function App() {
 
         {/* Body: Sidebar + Content */}
         <div className="flex flex-1">
-          <aside className="hidden w-64 shrink-0 flex-col border-r border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900 md:flex">
-            <p className="mb-2 px-3 text-[11px] font-bold uppercase tracking-wider text-slate-400">
-              Hệ thống làm sạch
-            </p>
+          <aside
+            className={`hidden shrink-0 flex-col border-r border-slate-200 bg-white transition-all duration-200 dark:border-slate-800 dark:bg-slate-900 md:flex ${
+              sidebarOpen ? "w-64 p-4" : "w-[72px] p-2.5"
+            }`}
+          >
+            {sidebarOpen && (
+              <p className="mb-2 px-3 text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                Hệ thống làm sạch
+              </p>
+            )}
             <div className="space-y-1">
               {NAV_ITEMS.map(({ id, label, icon: Icon }) => {
                 const active = tab === id;
@@ -875,37 +894,46 @@ export default function App() {
                   <button
                     key={id}
                     type="button"
+                    title={sidebarOpen ? undefined : label}
                     onClick={() => setTab(id)}
-                    className={`flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm transition ${
+                    className={`flex w-full items-center rounded-xl py-2.5 text-sm transition ${
+                      sidebarOpen ? "gap-3 px-3.5" : "justify-center px-2"
+                    } ${
                       active
                         ? "bg-orange-50 font-bold text-orange-700 dark:bg-orange-500/15 dark:text-orange-300"
                         : "font-medium text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
                     }`}
                   >
                     <Icon className="h-5 w-5 shrink-0" />
-                    <span className="flex-1 text-left">{label}</span>
-                    {badge !== undefined && (
-                      <span
-                        className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${
-                          active
-                            ? "bg-orange-200/70 text-orange-900 dark:bg-orange-500/30 dark:text-orange-100"
-                            : "bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-300"
-                        }`}
-                      >
-                        {badge}
-                      </span>
+                    {sidebarOpen && (
+                      <>
+                        <span className="flex-1 text-left">{label}</span>
+                        {badge !== undefined && (
+                          <span
+                            className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${
+                              active
+                                ? "bg-orange-200/70 text-orange-900 dark:bg-orange-500/30 dark:text-orange-100"
+                                : "bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-300"
+                            }`}
+                          >
+                            {badge}
+                          </span>
+                        )}
+                      </>
                     )}
                   </button>
                 );
               })}
             </div>
 
-            <div className="mt-auto rounded-2xl border border-slate-100 bg-slate-50 p-3.5 text-xs text-slate-600 dark:border-slate-800 dark:bg-slate-800/50 dark:text-slate-400">
-              <div className="mb-1 flex items-center gap-1.5 font-bold text-slate-700 dark:text-slate-200">
-                <ShieldCheck className="h-4 w-4 text-emerald-600" /> An toàn mặc định
+            {sidebarOpen && (
+              <div className="mt-auto rounded-2xl border border-slate-100 bg-slate-50 p-3.5 text-xs text-slate-600 dark:border-slate-800 dark:bg-slate-800/50 dark:text-slate-400">
+                <div className="mb-1 flex items-center gap-1.5 font-bold text-slate-700 dark:text-slate-200">
+                  <ShieldCheck className="h-4 w-4 text-emerald-600" /> An toàn mặc định
+                </div>
+                Luôn chạy Dry-run trước. Khi Apply, file trùng được chuyển vào quarantine kèm manifest.json.
               </div>
-              Luôn chạy Dry-run trước. Khi Apply, file trùng được chuyển vào quarantine kèm manifest.json.
-            </div>
+            )}
           </aside>
 
           <main className="min-w-0 flex-1 p-5 sm:p-7">
