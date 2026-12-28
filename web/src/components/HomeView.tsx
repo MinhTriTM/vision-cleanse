@@ -35,11 +35,11 @@ export default function HomeView({
   const [showSuggestions, setShowSuggestions] = useState(true);
 
   const imagesFound = report?.images_found ?? 0;
-  const viewSeries = [0, 0, 0, 0, 0, 0, 0];
-  const usageSeries = [0, 0, 0, 0, 0, 0, 0];
+  const viewSeries = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+  const usageSeries = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
   const totalViewers = viewSeries.reduce((a, b) => a + b, 0);
   const totalUsers = usageSeries.reduce((a, b) => a + b, 0);
-  const seriesLabels = ["T2", "T3", "T4", "T5", "T6", "T7", "CN"];
+  const seriesLabels = ["T1", "T2", "T3", "T4", "T5", "T6", "T7", "T8", "T9", "T10", "T11", "T12"];
   const maxViews = Math.max(1, ...viewSeries);
   const maxUsers = Math.max(1, ...usageSeries);
   const linePoints = viewSeries
@@ -269,7 +269,7 @@ export default function HomeView({
             <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                  Phễu chuyển đổi theo tuần: Xem → Sử dụng dataset
+                  Phễu chuyển đổi theo tháng: Xem → Sử dụng dataset
                 </h3>
                 <p className="text-[11px] text-slate-500 dark:text-slate-400">
                   Cột cam nhạt: Lượt xem (trục trái) · Đường cam đậm: Lượt sử dụng (trục phải)
@@ -321,9 +321,9 @@ export default function HomeView({
                 return (
                   <g key={`bar-${seriesLabels[i]}`}>
                     <rect
-                      x={cx - 14}
+                      x={cx - 10}
                       y={148 - h}
-                      width="28"
+                      width="20"
                       height={h}
                       rx="6"
                       className="fill-amber-300/80 dark:fill-amber-400/50"
@@ -378,7 +378,7 @@ export default function HomeView({
                     Tổng số người xem dataset
                   </h3>
                   <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                    Theo dõi lượt xem theo tuần (dữ liệu thực từ hệ thống)
+                    Theo dõi lượt xem theo tháng (dữ liệu thực từ hệ thống)
                   </p>
                 </div>
                 <span className="text-xl font-extrabold text-orange-600 dark:text-orange-400">
@@ -442,7 +442,7 @@ export default function HomeView({
                     Tổng số người sử dụng dataset
                   </h3>
                   <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                    Số người tải / dùng dataset theo tuần
+                    Số người tải / dùng dataset theo tháng
                   </p>
                 </div>
                 <span className="text-xl font-extrabold text-amber-600 dark:text-amber-400">
@@ -459,7 +459,7 @@ export default function HomeView({
                     />
                   ))}
                 </div>
-                <div className="relative grid grid-cols-7 items-end gap-2">
+                <div className="relative grid grid-cols-12 items-end gap-1.5">
                   {usageSeries.map((v, i) => {
                     const pct = v > 0 ? Math.max(12, Math.round((v / maxUsers) * 100)) : 5;
                     return (
