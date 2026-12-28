@@ -306,10 +306,10 @@ export default function LandingView({ onLogin, onRegister }: LandingViewProps) {
       {/* Interactive 3D color-pop dot background that springs back when cursor moves away */}
       <Interactive3DBackground />
 
-      {/* Subtle warm-orange spotlight strictly below content */}
+      {/* Subtle warm-orange spotlight centered directly beneath the cursor */}
       <div
         aria-hidden="true"
-        className="pointer-events-none fixed left-0 top-0 z-0 h-[420px] w-[420px] -translate-x-1/2 -translate-y-1/2 rounded-full transition-opacity duration-300"
+        className="pointer-events-none fixed left-0 top-0 z-0 h-[420px] w-[420px] rounded-full transition-opacity duration-300"
         style={{
           transform: `translate3d(${cursor.x - 210}px, ${cursor.y - 210}px, 0)`,
           opacity: cursor.active ? 1 : 0,
