@@ -1730,7 +1730,7 @@ export default function App() {
 
           <main className="min-w-0 flex-1 p-5 sm:p-7">
             <div className="mx-auto max-w-6xl">
-              {section === "dataset" && renderDatasetSubTabs()}
+              {section === "dataset" && datasetView === "analysis" && renderDatasetSubTabs()}
               {renderContent()}
             </div>
           </main>
