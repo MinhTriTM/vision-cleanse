@@ -132,9 +132,6 @@ export default function HomeView({
           <h1 className="text-3xl font-extrabold tracking-tight text-slate-900 dark:text-white sm:text-4xl">
             Chào mừng trở lại!
           </h1>
-          <p className="mt-2 text-sm text-slate-500 dark:text-slate-400">
-            Tiếp tục công việc làm sạch dataset hoặc bắt đầu một phiên quét mới.
-          </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-8 sm:gap-10">
@@ -188,7 +185,7 @@ export default function HomeView({
       <div>
         {showStats && (
           <div className="grid gap-4 md:grid-cols-3">
-            {stats.map(({ label, value, sub, icon: Icon, stroke, tint, spark }) => {
+            {stats.map(({ label, value, icon: Icon, stroke, tint, spark }) => {
               const sMax = Math.max(1, ...spark);
               const pts = spark
                 .map((v, i) => `${(i * 100) / (spark.length - 1)},${26 - (v / sMax) * 20}`)
@@ -206,7 +203,6 @@ export default function HomeView({
                       <p className="mt-1.5 text-3xl font-extrabold tracking-tight text-slate-900 dark:text-white">
                         {value.toLocaleString("vi-VN")}
                       </p>
-                      <p className="mt-1 text-[11px] text-slate-400">{sub}</p>
                     </div>
                     <span
                       className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${tint}`}
@@ -283,14 +279,9 @@ export default function HomeView({
         {showStats && chartMode === "combo" && (
           <div className="mt-5 rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
             <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                  Phễu chuyển đổi {rangeLabel}: Xem → Sử dụng dataset
-                </h3>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                  Cột cam nhạt: Lượt xem (trục trái) · Đường cam đậm: Lượt sử dụng (trục phải)
-                </p>
-              </div>
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                Phễu chuyển đổi {rangeLabel}: Xem → Sử dụng dataset
+              </h3>
               <div className="flex items-center gap-4 text-xs font-bold">
                 <span className="inline-flex items-center gap-1.5 text-amber-600 dark:text-amber-400">
                   <span className="h-2.5 w-2.5 rounded-sm bg-amber-300" />
@@ -390,14 +381,9 @@ export default function HomeView({
             {/* Total dataset viewers (Area / Line chart) */}
             <div className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
               <div className="mb-3 flex items-start justify-between gap-2">
-                <div>
-                  <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                    Tổng số người xem dataset
-                  </h3>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                    Theo dõi lượt xem {rangeLabel} (dữ liệu thực từ hệ thống)
-                  </p>
-                </div>
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                  Tổng số người xem dataset
+                </h3>
                 <span className="text-xl font-extrabold text-orange-600 dark:text-orange-400">
                   {totalViewers.toLocaleString("vi-VN")}
                 </span>
@@ -454,14 +440,9 @@ export default function HomeView({
             {/* Total dataset users (Bar chart) */}
             <div className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
               <div className="mb-3 flex items-start justify-between gap-2">
-                <div>
-                  <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                    Tổng số người sử dụng dataset
-                  </h3>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                    Số người tải / dùng dataset {rangeLabel}
-                  </p>
-                </div>
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                  Tổng số người sử dụng dataset
+                </h3>
                 <span className="text-xl font-extrabold text-amber-600 dark:text-amber-400">
                   {totalUsers.toLocaleString("vi-VN")}
                 </span>
@@ -516,14 +497,9 @@ export default function HomeView({
       {showSuggestions && (
         <div className="space-y-5">
           <div className="flex items-start justify-between gap-4">
-            <div>
-              <h2 className="text-xl font-bold text-slate-900 dark:text-white">
-                Bắt đầu nhanh: Chọn công việc hôm nay
-              </h2>
-              <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-                Chọn nguồn dữ liệu hoặc khám phá bộ cấu hình gợi ý để bắt đầu làm sạch.
-              </p>
-            </div>
+            <h2 className="text-xl font-bold text-slate-900 dark:text-white">
+              Bắt đầu nhanh: Chọn công việc hôm nay
+            </h2>
             <button
               type="button"
               onClick={() => setShowSuggestions(false)}
@@ -536,7 +512,7 @@ export default function HomeView({
           </div>
 
           <div className="grid gap-5 md:grid-cols-3">
-            {cards.map(({ title, desc, icon: Icon, onClick, gradient }) => (
+            {cards.map(({ title, icon: Icon, onClick, gradient }) => (
               <button
                 key={title}
                 type="button"
@@ -555,9 +531,6 @@ export default function HomeView({
                   <h3 className="text-lg font-bold text-slate-900 dark:text-white">
                     {title}
                   </h3>
-                  <p className="mt-1.5 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-                    {desc}
-                  </p>
                   <div className="mt-6 flex items-center justify-between text-sm font-bold text-orange-600 dark:text-orange-400">
                     <span>Bắt đầu</span>
                     <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-1" />

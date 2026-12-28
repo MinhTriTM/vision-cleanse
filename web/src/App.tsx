@@ -531,9 +531,6 @@ export default function App() {
           <h2 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
             Dataset của tôi
           </h2>
-          <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-            Quản lý toàn bộ dataset cá nhân, xem nhanh chất lượng và mở phân tích làm sạch.
-          </p>
         </div>
         <div className="flex flex-wrap gap-2">
           <button
@@ -721,14 +718,9 @@ export default function App() {
     if (section === "yourwork") {
       return (
         <div className="space-y-5">
-          <div>
-            <h2 className="text-2xl font-bold text-slate-900 dark:text-white">Your Work</h2>
-            <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-              Lịch sử các dataset và báo cáo bạn đã quét hoặc mở trong phiên này.
-            </p>
-          </div>
+          <h2 className="text-2xl font-bold text-slate-900 dark:text-white">Your Work</h2>
           {recentReports.length === 0 ? (
-            emptyState("Chưa có lịch sử làm việc", "Upload dataset hoặc mở report.json để bắt đầu theo dõi công việc của bạn.")
+            emptyState("Chưa có lịch sử làm việc", "")
           ) : (
             <div className="space-y-3">
               {recentReports.map((item) => (
@@ -821,18 +813,10 @@ export default function App() {
     if (section === "settings") {
       return (
         <div className="space-y-5">
-          <div>
-            <h2 className="text-2xl font-bold text-slate-900 dark:text-white">Cài đặt</h2>
-            <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-              Tùy chỉnh giao diện và hành vi mặc định của VisionCleanse.
-            </p>
-          </div>
+          <h2 className="text-2xl font-bold text-slate-900 dark:text-white">Cài đặt</h2>
           <div className="space-y-4 rounded-2xl border border-slate-200/80 bg-white p-6 shadow-sm dark:border-slate-800 dark:bg-slate-900">
             <div className="flex items-center justify-between gap-4 border-b border-slate-100 pb-4 dark:border-slate-800">
-              <div>
-                <p className="text-sm font-bold text-slate-800 dark:text-slate-100">Giao diện Sáng / Tối</p>
-                <p className="text-xs text-slate-500 dark:text-slate-400">Nền tối giúp soi ảnh và viền bounding box đỡ mỏi mắt.</p>
-              </div>
+              <p className="text-sm font-bold text-slate-800 dark:text-slate-100">Giao diện Sáng / Tối</p>
               <button
                 type="button"
                 onClick={() => setDark((d) => !d)}
@@ -843,10 +827,7 @@ export default function App() {
               </button>
             </div>
             <div className="flex items-center justify-between gap-4 border-b border-slate-100 pb-4 dark:border-slate-800">
-              <div>
-                <p className="text-sm font-bold text-slate-800 dark:text-slate-100">Ngôn ngữ mặc định</p>
-                <p className="text-xs text-slate-500 dark:text-slate-400">Áp dụng cho báo cáo CLI và health checks.</p>
-              </div>
+              <p className="text-sm font-bold text-slate-800 dark:text-slate-100">Ngôn ngữ mặc định</p>
               <select
                 value={defaultLang}
                 onChange={(e) => setDefaultLang(e.target.value as "vi" | "en" | "zh")}
@@ -858,10 +839,7 @@ export default function App() {
               </select>
             </div>
             <div className="flex items-center justify-between gap-4 border-b border-slate-100 pb-4 dark:border-slate-800">
-              <div>
-                <p className="text-sm font-bold text-slate-800 dark:text-slate-100">Mặc định Dry-run (an toàn)</p>
-                <p className="text-xs text-slate-500 dark:text-slate-400">Chỉ báo cáo kết quả, không di chuyển file cho tới khi xác nhận.</p>
-              </div>
+              <p className="text-sm font-bold text-slate-800 dark:text-slate-100">Mặc định Dry-run (an toàn)</p>
               <input
                 type="checkbox"
                 checked={defaultDryRun}
@@ -895,14 +873,9 @@ export default function App() {
     if (section === "saved") {
       return (
         <div className="space-y-5">
-          <div>
-            <h2 className="text-2xl font-bold text-slate-900 dark:text-white">Đã lưu</h2>
-            <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-              Các dataset và báo cáo bạn đã đánh dấu lưu để xem lại nhanh.
-            </p>
-          </div>
+          <h2 className="text-2xl font-bold text-slate-900 dark:text-white">Đã lưu</h2>
           {savedItems.length === 0 ? (
-            emptyState("Chưa có mục nào được lưu", "Mở mục Dataset sau khi quét và bấm nút Lưu để ghi nhớ tại đây.")
+            emptyState("Chưa có mục nào được lưu", "")
           ) : (
             <div className="space-y-3">
               {savedItems.map((item) => (
@@ -1008,16 +981,9 @@ export default function App() {
 
       return (
         <div className="space-y-6">
-          <div>
-            <h2 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
-              Thống kê tổng quan
-            </h2>
-            <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-              {report.dry_run
-                ? "Chế độ Dry-run: chỉ báo cáo, chưa di chuyển file nào."
-                : "Chế độ Apply: các file trùng đã được chuyển vào quarantine."}
-            </p>
-          </div>
+          <h2 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
+            Thống kê tổng quan
+          </h2>
 
           <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 xl:grid-cols-6">
             <StatCard
@@ -1121,14 +1087,9 @@ export default function App() {
       }
       return (
         <div className="space-y-5">
-          <div>
-            <h2 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
-              Duyệt nhóm trùng lặp
-            </h2>
-            <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-              Ảnh giữ lại có viền xanh lá, ảnh quarantine có viền cam kèm lý do. Bấm vào ảnh để phóng to.
-            </p>
-          </div>
+          <h2 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
+            Duyệt nhóm trùng lặp
+          </h2>
 
           <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
             <select
@@ -1230,14 +1191,9 @@ export default function App() {
       const conflictGroups = report.groups.filter((g) => g.conflict);
       return (
         <div className="space-y-5">
-          <div>
-            <h2 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
-              Xung đột nhãn (Label Conflicts)
-            </h2>
-            <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-              VisionCleanse giữ nguyên toàn bộ nhóm xung đột để con người rà soát tay, không bao giờ tự xóa.
-            </p>
-          </div>
+          <h2 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
+            Xung đột nhãn (Label Conflicts)
+          </h2>
           {conflictGroups.length === 0 ? (
             <div className="flex items-center gap-3 rounded-2xl border border-emerald-200 bg-emerald-50 p-6 text-emerald-800 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-300">
               <CheckCircle2 className="h-6 w-6" />
@@ -1341,14 +1297,9 @@ export default function App() {
     if (tab === "charts") {
       return (
         <div className="space-y-5">
-          <div>
-            <h2 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
-              Thư viện biểu đồ
-            </h2>
-            <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-              {reportDir ? `Nguồn: ${reportDir}/charts` : "Bật tùy chọn --charts khi quét để xem biểu đồ PNG."}
-            </p>
-          </div>
+          <h2 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
+            Thư viện biểu đồ
+          </h2>
           {charts.length === 0 ? (
             emptyState(
               "Chưa có biểu đồ PNG",
@@ -1386,14 +1337,9 @@ export default function App() {
     // quarantine tab
     return (
       <div className="space-y-5">
-        <div>
-          <h2 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
-            Quarantine &amp; Hoàn tác (Undo)
-          </h2>
-          <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-            Đọc manifest.json để xem danh sách file đã chuyển và khôi phục toàn bộ về vị trí gốc.
-          </p>
-        </div>
+        <h2 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
+          Quarantine &amp; Hoàn tác (Undo)
+        </h2>
 
         <div className="flex flex-wrap gap-3 rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
           <input
