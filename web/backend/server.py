@@ -17,10 +17,13 @@ from __future__ import annotations
 import json
 import shutil
 import sys
+import tempfile
+import uuid
+import zipfile
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, File, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
@@ -132,6 +135,80 @@ def _decorate_health(report: dict, lang: str = "vi") -> dict:
             label = str(f.get("check", ""))
         enriched.append({**f, "check_label": label})
     return {**report, "health": {**health, "findings": enriched}}
+
+
+MAX_ZIP_BYTES = 500 * 1024 * 1024  # 500 MB safety limit for local uploads
+UPLOAD_BASE_DIR = Path(tempfile.gettempdir()) / "vision_cleanse_uploads"
+
+
+def _safe_extract_zip(zip_path: Path, dest_dir: Path) -> int:
+    """Extract zip safely preventing Zip-Slip path traversal."""
+    dest_resolved = dest_dir.resolve()
+    count = 0
+    with zipfile.ZipFile(zip_path, "r") as zf:
+        for member in zf.infolist():
+            member_path = (dest_dir / member.filename).resolve()
+            try:
+                member_path.relative_to(dest_resolved)
+            except ValueError as exc:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"File zip chứa đường dẫn không an toàn: {member.filename}",
+                ) from exc
+            if member.is_dir():
+                member_path.mkdir(parents=True, exist_ok=True)
+            else:
+                member_path.parent.mkdir(parents=True, exist_ok=True)
+                with zf.open(member, "r") as src, open(member_path, "wb") as dst:
+                    shutil.copyfileobj(src, dst)
+                count += 1
+    return count
+
+
+@app.post("/api/upload-zip")
+async def api_upload_zip(file: UploadFile = File(...)) -> dict[str, Any]:
+    """Accept a .zip dataset upload, extract safely, and return its root path."""
+    filename = file.filename or "dataset.zip"
+    if not filename.lower().endswith(".zip"):
+        raise HTTPException(status_code=400, detail="Chỉ hỗ trợ tải lên file .zip.")
+
+    UPLOAD_BASE_DIR.mkdir(parents=True, exist_ok=True)
+    session_dir = UPLOAD_BASE_DIR / uuid.uuid4().hex
+    extract_dir = session_dir / "extracted"
+    zip_path = session_dir / "upload.zip"
+    extract_dir.mkdir(parents=True, exist_ok=True)
+
+    total = 0
+    try:
+        with open(zip_path, "wb") as out:
+            while chunk := await file.read(1024 * 1024):
+                total += len(chunk)
+                if total > MAX_ZIP_BYTES:
+                    raise HTTPException(
+                        status_code=413,
+                        detail="File zip vượt quá giới hạn 500 MB.",
+                    )
+                out.write(chunk)
+        file_count = _safe_extract_zip(zip_path, extract_dir)
+    except zipfile.BadZipFile as exc:
+        shutil.rmtree(session_dir, ignore_errors=True)
+        raise HTTPException(status_code=400, detail="File zip bị hỏng hoặc không hợp lệ.") from exc
+    except HTTPException:
+        shutil.rmtree(session_dir, ignore_errors=True)
+        raise
+    finally:
+        zip_path.unlink(missing_ok=True)
+
+    # Unwrap single top-level folder so dataset/train/... points straight to dataset
+    children = [c for c in extract_dir.iterdir() if c.name != "__MACOSX"]
+    dataset_root = children[0] if len(children) == 1 and children[0].is_dir() else extract_dir
+    _register_root(dataset_root)
+
+    return {
+        "root": str(dataset_root),
+        "filename": filename,
+        "files_extracted": file_count,
+    }
 
 
 @app.get("/api/health")

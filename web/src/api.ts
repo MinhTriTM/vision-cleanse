@@ -50,6 +50,28 @@ export function restoreManifest(
   });
 }
 
+export async function uploadDatasetZip(
+  file: File,
+): Promise<{ root: string; filename: string; files_extracted: number }> {
+  const form = new FormData();
+  form.append("file", file);
+  const res = await fetch("/api/upload-zip", {
+    method: "POST",
+    body: form,
+  });
+  if (!res.ok) {
+    let detail = `HTTP ${res.status}`;
+    try {
+      const body = (await res.json()) as { detail?: string };
+      if (body.detail) detail = body.detail;
+    } catch {
+      // ignore non-JSON errors
+    }
+    throw new Error(detail);
+  }
+  return (await res.json()) as { root: string; filename: string; files_extracted: number };
+}
+
 export function imageUrl(path: string): string {
   return `/api/image?path=${encodeURIComponent(path)}`;
 }
