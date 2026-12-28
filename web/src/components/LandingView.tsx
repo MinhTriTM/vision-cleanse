@@ -111,6 +111,11 @@ export default function LandingView({ onLogin, onRegister }: LandingViewProps) {
   const [iconIdx, setIconIdx] = useState(0);
   const [activeTab, setActiveTab] = useState<(typeof WORKFLOW_TABS)[number]["id"]>("dedup");
   const [page, setPage] = useState<"home" | "community">("home");
+  const [cursor, setCursor] = useState<{ x: number; y: number; active: boolean }>({
+    x: -400,
+    y: -400,
+    active: false,
+  });
 
   useEffect(() => {
     const timer = window.setInterval(() => {
@@ -124,7 +129,22 @@ export default function LandingView({ onLogin, onRegister }: LandingViewProps) {
   const CurrentWfIcon = currentWf.icon;
 
   return (
-    <div className="min-h-screen bg-white text-slate-900">
+    <div
+      className="relative min-h-screen bg-white text-slate-900"
+      onMouseMove={(e) => setCursor({ x: e.clientX, y: e.clientY, active: true })}
+      onMouseLeave={() => setCursor((c) => ({ ...c, active: false }))}
+    >
+      {/* Subtle warm-orange spotlight following the cursor */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed left-0 top-0 z-30 h-[420px] w-[420px] -translate-x-1/2 -translate-y-1/2 rounded-full transition-opacity duration-300"
+        style={{
+          transform: `translate3d(${cursor.x - 210}px, ${cursor.y - 210}px, 0)`,
+          opacity: cursor.active ? 1 : 0,
+          background:
+            "radial-gradient(circle, rgba(249, 115, 22, 0.12) 0%, rgba(251, 191, 36, 0.05) 35%, transparent 70%)",
+        }}
+      />
       {/* Sticky Top Navbar */}
       <header className="sticky top-0 z-40 border-b border-slate-100 bg-white/90 backdrop-blur-md">
         <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-4 px-5">
@@ -280,7 +300,7 @@ export default function LandingView({ onLogin, onRegister }: LandingViewProps) {
               ].map((preset) => (
                 <div
                   key={preset.title}
-                  className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs"
+                  className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs transition duration-300 hover:-translate-y-1 hover:border-orange-300 hover:shadow-lg hover:shadow-orange-100/70"
                 >
                   <span className="inline-block rounded-full bg-orange-50 px-2.5 py-0.5 text-[11px] font-bold text-orange-700">
                     {preset.tag}
@@ -301,7 +321,7 @@ export default function LandingView({ onLogin, onRegister }: LandingViewProps) {
         <div className="mx-auto max-w-4xl text-center">
           <h1 className="flex flex-wrap items-center justify-center gap-2 text-5xl font-black tracking-tight text-slate-900 sm:text-7xl">
             <span>Visi</span>
-            <span className="inline-flex h-12 w-12 items-center justify-center rounded-2xl bg-gradient-to-br from-orange-600 to-amber-400 text-white shadow-lg transition-transform duration-500 sm:h-16 sm:w-16">
+            <span className="inline-flex h-12 w-12 items-center justify-center rounded-2xl bg-gradient-to-br from-orange-600 to-amber-400 text-white shadow-lg transition duration-300 hover:rotate-6 hover:scale-110 sm:h-16 sm:w-16">
               <HeroBadgeIcon className="h-7 w-7 sm:h-9 sm:w-9" />
             </span>
             <span>nCleanse</span>
@@ -336,7 +356,7 @@ export default function LandingView({ onLogin, onRegister }: LandingViewProps) {
 
         {/* App UI Preview Mockup (macOS window chrome) */}
         <ScrollReveal delay={120}>
-        <div className="mx-auto mt-14 max-w-5xl overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl shadow-slate-200/70">
+        <div className="mx-auto mt-14 max-w-5xl overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl shadow-slate-200/70 transition duration-300 hover:-translate-y-1 hover:border-orange-200 hover:shadow-orange-200/60">
           <div className="flex items-center gap-2 border-b border-slate-100 bg-slate-50 px-4 py-3">
             <span className="h-3 w-3 rounded-full bg-red-400" />
             <span className="h-3 w-3 rounded-full bg-amber-400" />
@@ -485,7 +505,7 @@ export default function LandingView({ onLogin, onRegister }: LandingViewProps) {
             {[...INTEGRATIONS, ...INTEGRATIONS].map((name, i) => (
               <div
                 key={`${name}-${i}`}
-                className="flex shrink-0 items-center gap-2.5 rounded-2xl border border-slate-200 bg-white px-7 py-4 text-sm font-bold text-slate-800 shadow-xs"
+                className="flex shrink-0 cursor-default items-center gap-2.5 rounded-2xl border border-slate-200 bg-white px-7 py-4 text-sm font-bold text-slate-800 shadow-xs transition duration-200 hover:-translate-y-1 hover:border-orange-300 hover:text-orange-600 hover:shadow-md hover:shadow-orange-100/80"
               >
                 <Database className="h-4 w-4 text-orange-600" />
                 <span>{name}</span>
@@ -517,8 +537,8 @@ export default function LandingView({ onLogin, onRegister }: LandingViewProps) {
 
         <div className="mt-8 grid gap-6 rounded-3xl bg-slate-50 p-6 sm:p-8 md:grid-cols-2">
           <ScrollReveal delay={80}>
-          <div className="h-full rounded-2xl border border-slate-200 bg-white p-7 shadow-xs">
-            <div className="mb-4 inline-flex h-11 w-11 items-center justify-center rounded-xl bg-orange-50 text-orange-600">
+          <div className="group h-full rounded-2xl border border-slate-200 bg-white p-7 shadow-xs transition duration-300 hover:-translate-y-1 hover:border-orange-300 hover:shadow-lg hover:shadow-orange-100/70">
+            <div className="mb-4 inline-flex h-11 w-11 items-center justify-center rounded-xl bg-orange-50 text-orange-600 transition duration-300 group-hover:scale-110 group-hover:bg-orange-600 group-hover:text-white">
               <Lock className="h-5 w-5" />
             </div>
             <h3 className="text-lg font-bold text-slate-900">Bảo vệ file &amp; chống Path Traversal</h3>
@@ -530,8 +550,8 @@ export default function LandingView({ onLogin, onRegister }: LandingViewProps) {
           </ScrollReveal>
 
           <ScrollReveal delay={180}>
-          <div className="h-full rounded-2xl border border-slate-200 bg-white p-7 shadow-xs">
-            <div className="mb-4 inline-flex h-11 w-11 items-center justify-center rounded-xl bg-orange-50 text-orange-600">
+          <div className="group h-full rounded-2xl border border-slate-200 bg-white p-7 shadow-xs transition duration-300 hover:-translate-y-1 hover:border-orange-300 hover:shadow-lg hover:shadow-orange-100/70">
+            <div className="mb-4 inline-flex h-11 w-11 items-center justify-center rounded-xl bg-orange-50 text-orange-600 transition duration-300 group-hover:scale-110 group-hover:bg-orange-600 group-hover:text-white">
               <ShieldCheck className="h-5 w-5" />
             </div>
             <h3 className="text-lg font-bold text-slate-900">Xác thực &amp; Phân quyền RBAC</h3>
