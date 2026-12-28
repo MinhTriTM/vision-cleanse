@@ -34,10 +34,80 @@ import {
   X,
 } from "lucide-react";
 import { chartUrl, fetchManifest, loadReportFile, restoreManifest, runScan } from "./api";
+import DatasetCard from "./components/DatasetCard";
 import DuplicateGroupCard from "./components/DuplicateGroupCard";
 import HomeView from "./components/HomeView";
 import ScanForm from "./components/ScanForm";
-import type { CleanReport, ManifestEntry, ScanRequest, ScanSource, SidebarSection, TabId } from "./types";
+import type { CleanReport, DatasetCardData, ManifestEntry, ScanRequest, ScanSource, SidebarSection, TabId } from "./types";
+
+const SAMPLE_DATASETS: DatasetCardData[] = [
+  {
+    id: "sample-vn-traffic",
+    title: "Nhận diện phương tiện giao thông VN",
+    description:
+      "Ảnh giao thông đô thị Hà Nội & TP.HCM gắn nhãn xe máy, ô tô, xe buýt và xe tải theo chuẩn YOLOv8.",
+    thumbnailGradient: "from-orange-500 via-orange-400 to-amber-200",
+    samplesCount: "12.400 ảnh",
+    sizeLabel: "2.8 GB",
+    format: "YOLO",
+    tags: ["Object Detection", "Traffic", "YOLOv8"],
+    author: "VisionLab VN",
+    updatedAt: "2 ngày trước",
+    version: "v2.1",
+    license: "CC BY 4.0",
+    labeled: true,
+    missingRate: "0.4%",
+    qualityScore: 96,
+    downloads: 1842,
+    stars: 312,
+    notebooks: 14,
+    path: "https://drive.google.com/drive/folders/vn-traffic-v2",
+  },
+  {
+    id: "sample-rice-leaf",
+    title: "Phân loại bệnh lá lúa (Multilingual)",
+    description:
+      "Bộ dữ liệu lá lúa khỏe và 5 loại bệnh phổ biến, đi kèm bảng mô tả song ngữ Việt–Anh phục vụ nghiên cứu.",
+    thumbnailGradient: "from-amber-400 via-orange-300 to-yellow-100",
+    samplesCount: "6.850 ảnh",
+    sizeLabel: "940 MB",
+    format: "Classification",
+    tags: ["Classification", "Agriculture", "Multilingual"],
+    author: "AgriAI Open Group",
+    updatedAt: "1 tuần trước",
+    version: "v1.4",
+    license: "MIT",
+    labeled: true,
+    missingRate: "1.1%",
+    qualityScore: 91,
+    downloads: 926,
+    stars: 184,
+    notebooks: 8,
+    path: "https://drive.google.com/drive/folders/rice-leaf-v1",
+  },
+  {
+    id: "sample-crowdhuman-mini",
+    title: "CrowdHuman Mini (Kiểm tra trùng lặp)",
+    description:
+      "Tập con COCO JSON mật độ người đông dùng để benchmark pHash/dHash và rà soát xung đột nhãn.",
+    thumbnailGradient: "from-orange-400 via-rose-300 to-amber-200",
+    samplesCount: "3.200 ảnh",
+    sizeLabel: "1.2 GB",
+    format: "COCO",
+    tags: ["Object Detection", "Benchmark", "JSON"],
+    author: "VisionCleanse Team",
+    updatedAt: "3 tuần trước",
+    version: "v0.3",
+    license: "Nội bộ",
+    labeled: true,
+    missingRate: "2.3%",
+    qualityScore: 84,
+    downloads: 540,
+    stars: 97,
+    notebooks: 5,
+    path: "docs/assets/crowdhuman",
+  },
+];
 
 const SIDEBAR_ITEMS: { id: SidebarSection; label: string; icon: typeof User }[] = [
   { id: "profile", label: "Profile", icon: User },
@@ -467,41 +537,94 @@ export default function App() {
     }
 
     if (section === "community") {
+      const toggleSaveDataset = (ds: DatasetCardData) => {
+        if (savedItems.some((s) => s.id === ds.id)) {
+          setSavedItems((prev) => prev.filter((s) => s.id !== ds.id));
+          showToast(`Đã bỏ lưu "${ds.title}"`);
+        } else {
+          setSavedItems((prev) => [
+            {
+              id: ds.id,
+              title: ds.title,
+              subtitle: `${ds.samplesCount} · ${ds.sizeLabel} · ${ds.format} (${ds.version})`,
+              reportPath: ds.reportPath,
+            },
+            ...prev,
+          ]);
+          showToast(`Đã lưu "${ds.title}" vào Đã lưu!`);
+        }
+      };
+
       const presets = [
         { title: "Preset ảnh thực địa (YOLO)", desc: "pHash ≤ 10 · dHash ≤ 10 · near_mode=OR · kiểm tra sức khỏe YOLO", tag: "Phổ biến" },
         { title: "Preset cắt frame từ video", desc: "pHash ≤ 6 · dHash ≤ 8 · near_mode=AND · tránh gộp nhầm frame liên tiếp", tag: "Video" },
         { title: "Preset dataset y tế / ảnh chụp giống bố cục", desc: "near_mode=AND · ngưỡng chặt · ưu tiên kiểm tra xung đột nhãn", tag: "Chặt chẽ" },
       ];
       return (
-        <div className="space-y-5">
-          <div>
-            <h2 className="text-2xl font-bold text-slate-900 dark:text-white">Cộng đồng</h2>
-            <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-              Tham khảo các preset cấu hình làm sạch dataset được chia sẻ cho nhiều bài toán Computer Vision.
-            </p>
-          </div>
-          <div className="grid gap-4 md:grid-cols-3">
-            {presets.map((p) => (
-              <div key={p.title} className="flex flex-col justify-between rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
-                <div>
-                  <span className="inline-block rounded-full bg-orange-50 px-2.5 py-0.5 text-[11px] font-bold text-orange-700 dark:bg-orange-500/15 dark:text-orange-300">
-                    {p.tag}
-                  </span>
-                  <h3 className="mt-3 text-base font-bold text-slate-800 dark:text-slate-100">{p.title}</h3>
-                  <p className="mt-1.5 text-sm text-slate-500 dark:text-slate-400">{p.desc}</p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSection("upload");
-                    setTab("scan");
+        <div className="space-y-8">
+          <div className="space-y-4">
+            <div>
+              <h2 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
+                Cộng đồng — Dataset nổi bật
+              </h2>
+              <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+                Đánh giá nhanh quy mô, giấy phép, độ sạch và tín hiệu cộng đồng trước khi mở hoặc tải về.
+              </p>
+            </div>
+            <div className="grid gap-5 md:grid-cols-2 xl:grid-cols-3">
+              {SAMPLE_DATASETS.map((ds) => (
+                <DatasetCard
+                  key={ds.id}
+                  dataset={ds}
+                  saved={savedItems.some((s) => s.id === ds.id)}
+                  onToggleSave={toggleSaveDataset}
+                  onViewDetail={(item) => {
+                    if (item.reportPath) {
+                      setReportPathInput(item.reportPath);
+                      setLoadModalOpen(true);
+                    } else {
+                      setScanSource(item.path?.startsWith("http") ? "drive" : "device");
+                      setSection("upload");
+                      setTab("scan");
+                      setScanMenuOpen(true);
+                      showToast(`Đã mở "${item.title}" trong Upload dataset`);
+                    }
                   }}
-                  className="mt-4 inline-flex items-center justify-center rounded-xl border border-orange-200 bg-orange-50 px-3 py-2 text-xs font-bold text-orange-700 hover:bg-orange-100 dark:border-orange-500/30 dark:bg-orange-500/10 dark:text-orange-300"
-                >
-                  Thử trong Upload dataset
-                </button>
-              </div>
-            ))}
+                  onDownload={(item) =>
+                    showToast(`Chuẩn bị tải nhanh "${item.title}" (${item.sizeLabel})`)
+                  }
+                />
+              ))}
+            </div>
+          </div>
+
+          <div className="space-y-4">
+            <h3 className="text-lg font-bold text-slate-900 dark:text-white">
+              Preset cấu hình làm sạch
+            </h3>
+            <div className="grid gap-4 md:grid-cols-3">
+              {presets.map((p) => (
+                <div key={p.title} className="flex flex-col justify-between rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+                  <div>
+                    <span className="inline-block rounded-full bg-orange-50 px-2.5 py-0.5 text-[11px] font-bold text-orange-700 dark:bg-orange-500/15 dark:text-orange-300">
+                      {p.tag}
+                    </span>
+                    <h4 className="mt-3 text-base font-bold text-slate-800 dark:text-slate-100">{p.title}</h4>
+                    <p className="mt-1.5 text-sm text-slate-500 dark:text-slate-400">{p.desc}</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSection("upload");
+                      setTab("scan");
+                    }}
+                    className="mt-4 inline-flex items-center justify-center rounded-xl border border-orange-200 bg-orange-50 px-3 py-2 text-xs font-bold text-orange-700 hover:bg-orange-100 dark:border-orange-500/30 dark:bg-orange-500/10 dark:text-orange-300"
+                  >
+                    Thử trong Upload dataset
+                  </button>
+                </div>
+              ))}
+            </div>
           </div>
         </div>
       );

@@ -108,6 +108,30 @@ export interface ScanResponse {
   charts: string[];
 }
 
+export interface DatasetCardData {
+  id: string;
+  title: string;
+  description: string;
+  thumbnailUrl?: string;
+  thumbnailGradient?: string;
+  samplesCount: string;
+  sizeLabel: string;
+  format: string;
+  tags: string[];
+  author: string;
+  updatedAt: string;
+  version: string;
+  license: string;
+  labeled: boolean;
+  missingRate?: string;
+  qualityScore?: number;
+  downloads: number;
+  stars: number;
+  notebooks: number;
+  path?: string;
+  reportPath?: string;
+}
+
 export interface ManifestEntry {
   image?: string;
   quarantined_to?: string;
