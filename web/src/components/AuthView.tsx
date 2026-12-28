@@ -18,6 +18,36 @@ interface AuthViewProps {
   onCancel?: () => void;
 }
 
+type FieldErrors = Partial<
+  Record<
+    "identifier" | "displayName" | "username" | "email" | "password" | "confirmPassword" | "agreements",
+    string
+  >
+>;
+
+const USERNAME_RE = /^[a-zA-Z0-9_-]{3,32}$/;
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+
+function friendlyErrorMessage(err: unknown): string {
+  const raw = err instanceof Error ? err.message : String(err);
+  if (/failed to fetch|networkerror|load failed/i.test(raw)) {
+    return "Không kết nối được tới máy chủ Backend (http://127.0.0.1:8000). Hãy kiểm tra server đã chạy chưa.";
+  }
+  return raw || "Đã xảy ra lỗi không xác định. Vui lòng thử lại.";
+}
+
+function passwordStrength(pwd: string): { label: string; score: number; color: string } {
+  let score = 0;
+  if (pwd.length >= 8) score += 1;
+  if (/[A-Za-z]/.test(pwd) && /\d/.test(pwd)) score += 1;
+  if (/[A-Z]/.test(pwd) && /[a-z]/.test(pwd)) score += 1;
+  if (/[^A-Za-z0-9]/.test(pwd) || pwd.length >= 12) score += 1;
+  if (score <= 1) return { label: "Yếu", score: 1, color: "bg-red-500" };
+  if (score === 2) return { label: "Trung bình", score: 2, color: "bg-amber-500" };
+  if (score === 3) return { label: "Khá", score: 3, color: "bg-orange-500" };
+  return { label: "Mạnh", score: 4, color: "bg-emerald-500" };
+}
+
 export default function AuthView({
   initialMode = "login",
   onAuthenticated,
@@ -29,13 +59,87 @@ export default function AuthView({
   const [email, setEmail] = useState("");
   const [displayName, setDisplayName] = useState("");
   const [password, setPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
   const [showPwd, setShowPwd] = useState(false);
+  const [showConfirmPwd, setShowConfirmPwd] = useState(false);
   const [rememberMe, setRememberMe] = useState(true);
   const [agreeTerms, setAgreeTerms] = useState(true);
   const [agreePrivacy, setAgreePrivacy] = useState(true);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [info, setInfo] = useState("");
+  const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
+
+  const clearFieldError = (field: keyof FieldErrors) => {
+    setFieldErrors((prev) => {
+      if (!prev[field]) return prev;
+      const next = { ...prev };
+      delete next[field];
+      return next;
+    });
+  };
+
+  const switchMode = (nextMode: "login" | "register") => {
+    setMode(nextMode);
+    setError("");
+    setInfo("");
+    setFieldErrors({});
+  };
+
+  const validate = (): boolean => {
+    const errs: FieldErrors = {};
+    if (mode === "login") {
+      const id = identifier.trim();
+      if (!id) {
+        errs.identifier = "Vui lòng nhập username hoặc email.";
+      } else if (/\s/.test(id)) {
+        errs.identifier = "Username/email không được chứa khoảng trắng.";
+      } else if (id.length < 3) {
+        errs.identifier = "Username/email phải có ít nhất 3 ký tự.";
+      }
+      if (!password) {
+        errs.password = "Vui lòng nhập mật khẩu.";
+      }
+    } else {
+      const dname = displayName.trim();
+      const uname = username.trim();
+      const mail = email.trim();
+      if (!dname) {
+        errs.displayName = "Vui lòng nhập tên hiển thị.";
+      } else if (dname.length < 2 || dname.length > 80) {
+        errs.displayName = "Tên hiển thị phải từ 2 đến 80 ký tự.";
+      }
+      if (!uname) {
+        errs.username = "Vui lòng nhập username.";
+      } else if (!USERNAME_RE.test(uname)) {
+        errs.username = "Username 3–32 ký tự, chỉ gồm chữ không dấu, số, '_' hoặc '-'.";
+      }
+      if (!mail) {
+        errs.email = "Vui lòng nhập email.";
+      } else if (!EMAIL_RE.test(mail)) {
+        errs.email = "Định dạng email không hợp lệ.";
+      }
+      if (!password) {
+        errs.password = "Vui lòng nhập mật khẩu.";
+      } else if (password.length < 8) {
+        errs.password = "Mật khẩu phải có ít nhất 8 ký tự.";
+      } else if (password.length > 128) {
+        errs.password = "Mật khẩu không được vượt quá 128 ký tự.";
+      } else if (!/[A-Za-z]/.test(password) || !/\d/.test(password)) {
+        errs.password = "Mật khẩu nên gồm cả chữ cái và chữ số.";
+      }
+      if (!confirmPassword) {
+        errs.confirmPassword = "Vui lòng nhập lại mật khẩu.";
+      } else if (confirmPassword !== password) {
+        errs.confirmPassword = "Mật khẩu nhập lại không khớp.";
+      }
+      if (!agreeTerms || !agreePrivacy) {
+        errs.agreements = "Vui lòng đồng ý với Điều khoản sử dụng và Chính sách bảo mật.";
+      }
+    }
+    setFieldErrors(errs);
+    return Object.keys(errs).length === 0;
+  };
 
   const handleOAuthHint = (provider: string) => {
     setError("");
@@ -48,31 +152,42 @@ export default function AuthView({
     e.preventDefault();
     setError("");
     setInfo("");
-    if (mode === "register" && (!agreeTerms || !agreePrivacy)) {
-      setError("Vui lòng đồng ý với Điều khoản sử dụng và Chính sách bảo mật.");
-      return;
-    }
+    if (!validate()) return;
+
     setLoading(true);
     try {
       const auth =
         mode === "login"
-          ? await loginAccount({ identifier, password })
-          : await registerAccount({ username, email, password, display_name: displayName });
+          ? await loginAccount({ identifier: identifier.trim(), password })
+          : await registerAccount({
+              username: username.trim(),
+              email: email.trim(),
+              password,
+              display_name: displayName.trim(),
+            });
       if (!rememberMe) {
-        // Keep session only for current tab when unchecked
         sessionStorage.setItem("vc_auth_token", auth.token);
       }
       onAuthenticated(auth);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Không thể xác thực.");
+      setError(friendlyErrorMessage(err));
     } finally {
       setLoading(false);
     }
   };
 
+  const inputClass = (hasError: boolean) =>
+    `h-10 w-full rounded-lg border bg-white pl-9 pr-3 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 ${
+      hasError
+        ? "border-red-400 focus:border-red-500 focus:ring-2 focus:ring-red-500/15"
+        : "border-slate-200 focus:border-orange-500 focus:ring-2 focus:ring-orange-500/15"
+    }`;
+
+  const strength = passwordStrength(password);
+
   return (
     <div className="relative flex min-h-screen flex-col overflow-hidden bg-white text-slate-900">
-      {/* Soft ambient orange glows echoing the screenshot's airy backdrop */}
+      {/* Soft ambient orange glows */}
       <div className="pointer-events-none fixed -left-28 top-1/4 h-96 w-96 rounded-full bg-orange-100/70 blur-3xl" />
       <div className="pointer-events-none fixed -right-28 top-1/3 h-96 w-96 rounded-full bg-amber-100/70 blur-3xl" />
 
@@ -111,15 +226,11 @@ export default function AuthView({
           </div>
         </div>
 
-        {/* Underline tab switcher (Sign up | Log in) */}
+        {/* Underline tab switcher */}
         <div className="mb-5 grid grid-cols-2 border-b border-slate-200">
           <button
             type="button"
-            onClick={() => {
-              setMode("register");
-              setError("");
-              setInfo("");
-            }}
+            onClick={() => switchMode("register")}
             className={`border-b-2 pb-2.5 text-sm font-semibold transition ${
               mode === "register"
                 ? "border-orange-500 text-slate-900"
@@ -130,11 +241,7 @@ export default function AuthView({
           </button>
           <button
             type="button"
-            onClick={() => {
-              setMode("login");
-              setError("");
-              setInfo("");
-            }}
+            onClick={() => switchMode("login")}
             className={`border-b-2 pb-2.5 text-sm font-semibold transition ${
               mode === "login"
                 ? "border-orange-500 text-slate-900"
@@ -180,7 +287,7 @@ export default function AuthView({
           <div className="h-px flex-1 bg-slate-200" />
         </div>
 
-        {/* Error / Info alerts */}
+        {/* Global Error / Info alerts */}
         {error && (
           <div className="mb-3 flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700">
             <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
@@ -193,84 +300,173 @@ export default function AuthView({
           </div>
         )}
 
-        {/* Form */}
-        <form onSubmit={(e) => void handleSubmit(e)} className="space-y-3">
+        {/* Form (noValidate so our custom Vietnamese error messages always show cleanly) */}
+        <form onSubmit={(e) => void handleSubmit(e)} noValidate className="space-y-3">
           {mode === "register" && (
             <>
-              <div className="relative">
-                <User className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
-                <input
-                  type="text"
-                  required
-                  value={displayName}
-                  onChange={(e) => setDisplayName(e.target.value)}
-                  placeholder="Tên hiển thị (họ và tên)"
-                  className="h-10 w-full rounded-lg border border-slate-200 bg-white pl-9 pr-3 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-orange-500 focus:ring-2 focus:ring-orange-500/15"
-                />
+              <div>
+                <div className="relative">
+                  <User className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+                  <input
+                    type="text"
+                    value={displayName}
+                    onChange={(e) => {
+                      setDisplayName(e.target.value);
+                      clearFieldError("displayName");
+                    }}
+                    placeholder="Tên hiển thị (họ và tên)"
+                    className={inputClass(Boolean(fieldErrors.displayName))}
+                  />
+                </div>
+                {fieldErrors.displayName && (
+                  <p className="mt-1 text-[11px] font-medium text-red-600">
+                    {fieldErrors.displayName}
+                  </p>
+                )}
               </div>
-              <div className="relative">
-                <User className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
-                <input
-                  type="text"
-                  required
-                  autoComplete="username"
-                  value={username}
-                  onChange={(e) => setUsername(e.target.value)}
-                  placeholder="Username (vd: kiet_cv)"
-                  className="h-10 w-full rounded-lg border border-slate-200 bg-white pl-9 pr-3 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-orange-500 focus:ring-2 focus:ring-orange-500/15"
-                />
+
+              <div>
+                <div className="relative">
+                  <User className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+                  <input
+                    type="text"
+                    autoComplete="username"
+                    value={username}
+                    onChange={(e) => {
+                      setUsername(e.target.value);
+                      clearFieldError("username");
+                    }}
+                    placeholder="Username (vd: kiet_cv)"
+                    className={inputClass(Boolean(fieldErrors.username))}
+                  />
+                </div>
+                {fieldErrors.username && (
+                  <p className="mt-1 text-[11px] font-medium text-red-600">
+                    {fieldErrors.username}
+                  </p>
+                )}
               </div>
-              <div className="relative">
-                <Mail className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
-                <input
-                  type="email"
-                  required
-                  autoComplete="email"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="Email"
-                  className="h-10 w-full rounded-lg border border-slate-200 bg-white pl-9 pr-3 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-orange-500 focus:ring-2 focus:ring-orange-500/15"
-                />
+
+              <div>
+                <div className="relative">
+                  <Mail className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+                  <input
+                    type="email"
+                    autoComplete="email"
+                    value={email}
+                    onChange={(e) => {
+                      setEmail(e.target.value);
+                      clearFieldError("email");
+                    }}
+                    placeholder="Email"
+                    className={inputClass(Boolean(fieldErrors.email))}
+                  />
+                </div>
+                {fieldErrors.email && (
+                  <p className="mt-1 text-[11px] font-medium text-red-600">{fieldErrors.email}</p>
+                )}
               </div>
             </>
           )}
 
           {mode === "login" && (
-            <div className="relative">
-              <Mail className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
-              <input
-                type="text"
-                required
-                autoComplete="username"
-                value={identifier}
-                onChange={(e) => setIdentifier(e.target.value)}
-                placeholder="Username hoặc email"
-                className="h-10 w-full rounded-lg border border-slate-200 bg-white pl-9 pr-3 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-orange-500 focus:ring-2 focus:ring-orange-500/15"
-              />
+            <div>
+              <div className="relative">
+                <Mail className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+                <input
+                  type="text"
+                  autoComplete="username"
+                  value={identifier}
+                  onChange={(e) => {
+                    setIdentifier(e.target.value);
+                    clearFieldError("identifier");
+                  }}
+                  placeholder="Username hoặc email"
+                  className={inputClass(Boolean(fieldErrors.identifier))}
+                />
+              </div>
+              {fieldErrors.identifier && (
+                <p className="mt-1 text-[11px] font-medium text-red-600">
+                  {fieldErrors.identifier}
+                </p>
+              )}
             </div>
           )}
 
-          <div className="relative">
-            <Lock className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
-            <input
-              type={showPwd ? "text" : "password"}
-              required
-              minLength={mode === "register" ? 8 : 1}
-              autoComplete={mode === "login" ? "current-password" : "new-password"}
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder={mode === "register" ? "Mật khẩu (tối thiểu 8 ký tự)" : "Mật khẩu"}
-              className="h-10 w-full rounded-lg border border-slate-200 bg-white pl-9 pr-9 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-orange-500 focus:ring-2 focus:ring-orange-500/15"
-            />
-            <button
-              type="button"
-              onClick={() => setShowPwd((v) => !v)}
-              aria-label={showPwd ? "Ẩn mật khẩu" : "Hiện mật khẩu"}
-              className="absolute right-2.5 top-2.5 text-slate-400 hover:text-slate-600"
-            >
-              {showPwd ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-            </button>
+          <div>
+            <div className="relative">
+              <Lock className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+              <input
+                type={showPwd ? "text" : "password"}
+                autoComplete={mode === "login" ? "current-password" : "new-password"}
+                value={password}
+                onChange={(e) => {
+                  setPassword(e.target.value);
+                  clearFieldError("password");
+                }}
+                placeholder={mode === "register" ? "Mật khẩu (tối thiểu 8 ký tự, chữ + số)" : "Mật khẩu"}
+                className={`${inputClass(Boolean(fieldErrors.password))} pr-9`}
+              />
+              <button
+                type="button"
+                onClick={() => setShowPwd((v) => !v)}
+                aria-label={showPwd ? "Ẩn mật khẩu" : "Hiện mật khẩu"}
+                className="absolute right-2.5 top-2.5 text-slate-400 hover:text-slate-600"
+              >
+                {showPwd ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+              </button>
+            </div>
+            {mode === "register" && password.length > 0 && (
+              <div className="mt-1.5 flex items-center gap-2">
+                <div className="grid flex-1 grid-cols-4 gap-1">
+                  {[1, 2, 3, 4].map((lvl) => (
+                    <span
+                      key={lvl}
+                      className={`h-1 rounded-full transition ${
+                        lvl <= strength.score ? strength.color : "bg-slate-200"
+                      }`}
+                    />
+                  ))}
+                </div>
+                <span className="text-[10px] font-semibold text-slate-500">{strength.label}</span>
+              </div>
+            )}
+            {fieldErrors.password && (
+              <p className="mt-1 text-[11px] font-medium text-red-600">{fieldErrors.password}</p>
+            )}
           </div>
+
+          {mode === "register" && (
+            <div>
+              <div className="relative">
+                <Lock className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+                <input
+                  type={showConfirmPwd ? "text" : "password"}
+                  autoComplete="new-password"
+                  value={confirmPassword}
+                  onChange={(e) => {
+                    setConfirmPassword(e.target.value);
+                    clearFieldError("confirmPassword");
+                  }}
+                  placeholder="Nhập lại mật khẩu"
+                  className={`${inputClass(Boolean(fieldErrors.confirmPassword))} pr-9`}
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowConfirmPwd((v) => !v)}
+                  aria-label={showConfirmPwd ? "Ẩn mật khẩu" : "Hiện mật khẩu"}
+                  className="absolute right-2.5 top-2.5 text-slate-400 hover:text-slate-600"
+                >
+                  {showConfirmPwd ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                </button>
+              </div>
+              {fieldErrors.confirmPassword && (
+                <p className="mt-1 text-[11px] font-medium text-red-600">
+                  {fieldErrors.confirmPassword}
+                </p>
+              )}
+            </div>
+          )}
 
           <label className="flex cursor-pointer items-center gap-2 pt-0.5 text-[11px] font-medium text-slate-600">
             <input
@@ -292,32 +488,43 @@ export default function AuthView({
           </button>
 
           {/* Bottom agreement checkboxes */}
-          <div className="space-y-1.5 pt-2 text-[11px] text-slate-500">
-            <label className="flex cursor-pointer items-start gap-2">
-              <input
-                type="checkbox"
-                checked={agreeTerms}
-                onChange={(e) => setAgreeTerms(e.target.checked)}
-                className="mt-0.5 h-3.5 w-3.5 rounded accent-orange-600"
-              />
-              <span>
-                Tôi đã đọc và đồng ý với{" "}
-                <span className="underline decoration-slate-400">Điều khoản sử dụng</span>.
-              </span>
-            </label>
-            <label className="flex cursor-pointer items-start gap-2">
-              <input
-                type="checkbox"
-                checked={agreePrivacy}
-                onChange={(e) => setAgreePrivacy(e.target.checked)}
-                className="mt-0.5 h-3.5 w-3.5 rounded accent-orange-600"
-              />
-              <span>
-                Tôi đã đọc và đồng ý với{" "}
-                <span className="underline decoration-slate-400">Chính sách bảo mật</span>.
-              </span>
-            </label>
-          </div>
+          {mode === "register" && (
+            <div className="space-y-1.5 pt-2 text-[11px] text-slate-500">
+              <label className="flex cursor-pointer items-start gap-2">
+                <input
+                  type="checkbox"
+                  checked={agreeTerms}
+                  onChange={(e) => {
+                    setAgreeTerms(e.target.checked);
+                    clearFieldError("agreements");
+                  }}
+                  className="mt-0.5 h-3.5 w-3.5 rounded accent-orange-600"
+                />
+                <span>
+                  Tôi đã đọc và đồng ý với{" "}
+                  <span className="underline decoration-slate-400">Điều khoản sử dụng</span>.
+                </span>
+              </label>
+              <label className="flex cursor-pointer items-start gap-2">
+                <input
+                  type="checkbox"
+                  checked={agreePrivacy}
+                  onChange={(e) => {
+                    setAgreePrivacy(e.target.checked);
+                    clearFieldError("agreements");
+                  }}
+                  className="mt-0.5 h-3.5 w-3.5 rounded accent-orange-600"
+                />
+                <span>
+                  Tôi đã đọc và đồng ý với{" "}
+                  <span className="underline decoration-slate-400">Chính sách bảo mật</span>.
+                </span>
+              </label>
+              {fieldErrors.agreements && (
+                <p className="text-[11px] font-medium text-red-600">{fieldErrors.agreements}</p>
+              )}
+            </div>
+          )}
         </form>
       </div>
     </div>
