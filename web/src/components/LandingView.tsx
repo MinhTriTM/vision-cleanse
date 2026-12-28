@@ -1,0 +1,448 @@
+import { useEffect, useState } from "react";
+import {
+  ArrowRight,
+  CheckCircle2,
+  Code2,
+  Database,
+  FileArchive,
+  GitCompareArrows,
+  HeartPulse,
+  Lock,
+  ScanSearch,
+  ShieldCheck,
+  Sparkles,
+  Tag,
+} from "lucide-react";
+
+interface LandingViewProps {
+  onLogin: () => void;
+  onRegister: () => void;
+}
+
+const CYCLE_ICONS = [Sparkles, ScanSearch, ShieldCheck, Code2];
+
+const WORKFLOW_TABS = [
+  {
+    id: "dedup",
+    label: "Phát hiện trùng",
+    heading: "Lọc trùng 2 vòng thông minh",
+    subheading: "Bắt cả ảnh copy-paste lẫn ảnh resize, nén lại JPEG.",
+    body: "Vòng 1 dùng MD5 / SHA-256 để phát hiện file giống hệt. Vòng 2 dùng pHash & dHash tự cài đặt bằng Pillow + numpy, ưu tiên giữ test > val > train để ngăn rò rỉ dữ liệu.",
+    bullets: ["Tự động gộp nhóm với Union-Find", "Hỗ trợ luật near_mode: OR / AND", "Quy tắc chọn keeper tất định"],
+    icon: GitCompareArrows,
+  },
+  {
+    id: "health",
+    label: "Sức khỏe ảnh",
+    heading: "Kiểm định toàn diện dataset",
+    subheading: "Phát hiện sớm file lỗi trước khi đưa vào huấn luyện.",
+    body: "Tự động rà soát file rỗng 0 byte, ảnh hỏng, ảnh trơn đơn sắc, ảnh quá nhỏ, trùng tên khác nội dung và các bất thường trong thư mục split.",
+    bullets: ["Chẩn đoán nhãn YOLO .txt chi tiết", "Cảnh báo dòng sai định dạng / rỗng", "Phát hiện class id ngoài data.yaml"],
+    icon: HeartPulse,
+  },
+  {
+    id: "sync",
+    label: "Đồng bộ nhãn",
+    heading: "Không bao giờ xóa cứng",
+    subheading: "Xung đột nhãn giữ nguyên để bạn rà soát tay.",
+    body: "Khi chạy Apply, file trùng và file nhãn YOLO tương ứng được chuyển vào thư mục quarantine kèm manifest.json để khôi phục (Undo) bất kỳ lúc nào. Hỗ trợ đồng bộ COCO JSON.",
+    bullets: ["Mặc định Dry-run an toàn tuyệt đối", "Xuất manifest.json hỗ trợ Undo", "Không ghi đè file COCO gốc"],
+    icon: Tag,
+  },
+] as const;
+
+const INTEGRATIONS = [
+  "YOLOv8",
+  "COCO JSON",
+  "Google Drive",
+  "Kaggle",
+  "Google Colab",
+  "Hugging Face",
+  "Pillow & NumPy",
+  "FastAPI",
+];
+
+export default function LandingView({ onLogin, onRegister }: LandingViewProps) {
+  const [iconIdx, setIconIdx] = useState(0);
+  const [activeTab, setActiveTab] = useState<(typeof WORKFLOW_TABS)[number]["id"]>("dedup");
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setIconIdx((i) => (i + 1) % CYCLE_ICONS.length);
+    }, 1800);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const HeroBadgeIcon = CYCLE_ICONS[iconIdx];
+  const currentWf = WORKFLOW_TABS.find((t) => t.id === activeTab) ?? WORKFLOW_TABS[0];
+  const CurrentWfIcon = currentWf.icon;
+
+  return (
+    <div className="min-h-screen bg-white text-slate-900">
+      {/* Sticky Top Navbar */}
+      <header className="sticky top-0 z-40 border-b border-slate-100 bg-white/90 backdrop-blur-md">
+        <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-4 px-5">
+          <a href="#top" className="flex items-center gap-2.5">
+            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-orange-600 to-amber-400 text-white shadow-sm">
+              <Sparkles className="h-4 w-4" />
+            </div>
+            <span className="text-base font-extrabold tracking-tight text-slate-900">
+              Vision<span className="text-orange-600">Cleanse</span>
+            </span>
+          </a>
+
+          <nav className="hidden items-center gap-7 text-sm font-medium md:flex">
+            <a
+              href="#top"
+              className="border-b-2 border-orange-500 pb-0.5 font-semibold text-slate-900"
+            >
+              Trang chủ
+            </a>
+            <a href="#workflows" className="text-slate-600 transition hover:text-orange-600">
+              Quy trình
+            </a>
+            <a href="#integrations" className="text-slate-600 transition hover:text-orange-600">
+              Kết nối
+            </a>
+            <a href="#security" className="text-slate-600 transition hover:text-orange-600">
+              Bảo mật
+            </a>
+          </nav>
+
+          <div className="flex items-center gap-3">
+            <span className="hidden text-xs font-medium text-slate-500 sm:inline">
+              Tiếng Việt
+            </span>
+            <button
+              type="button"
+              onClick={onRegister}
+              className="rounded-full bg-slate-900 px-4 py-1.5 text-xs font-bold text-white shadow-sm transition hover:bg-orange-600"
+            >
+              Đăng ký
+            </button>
+            <button
+              type="button"
+              onClick={onLogin}
+              className="text-xs font-bold text-slate-700 transition hover:text-orange-600"
+            >
+              Đăng nhập
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* 1. Hero Section */}
+      <section id="top" className="relative overflow-hidden px-5 pb-20 pt-16 sm:pt-24">
+        <div className="pointer-events-none absolute left-1/2 top-16 -z-10 h-96 w-[640px] -translate-x-1/2 rounded-full bg-gradient-to-r from-orange-100 via-amber-100 to-orange-50 blur-3xl" />
+
+        <div className="mx-auto max-w-4xl text-center">
+          <h1 className="flex flex-wrap items-center justify-center gap-2 text-5xl font-black tracking-tight text-slate-900 sm:text-7xl">
+            <span>Visi</span>
+            <span className="inline-flex h-12 w-12 items-center justify-center rounded-2xl bg-gradient-to-br from-orange-600 to-amber-400 text-white shadow-lg transition-transform duration-500 sm:h-16 sm:w-16">
+              <HeroBadgeIcon className="h-7 w-7 sm:h-9 sm:w-9" />
+            </span>
+            <span>nCleanse</span>
+          </h1>
+
+          <p className="mt-5 text-xl font-bold text-slate-800 sm:text-2xl">
+            Từ dataset lộn xộn đến dữ liệu sạch sẵn sàng huấn luyện.
+          </p>
+          <p className="mx-auto mt-3 max-w-2xl text-sm leading-relaxed text-slate-500 sm:text-base">
+            Phát hiện ảnh trùng lặp (MD5, pHash, dHash), ngăn rò rỉ train/val/test, kiểm tra sức
+            khỏe dataset YOLO/COCO và quản lý quarantine an toàn trên một giao diện duy nhất.
+          </p>
+
+          <div className="mt-8 flex flex-col items-center gap-3">
+            <button
+              type="button"
+              onClick={onRegister}
+              className="inline-flex items-center gap-2 rounded-full bg-orange-600 px-8 py-3.5 text-sm font-bold text-white shadow-md shadow-orange-500/20 transition hover:bg-orange-700"
+            >
+              Bắt đầu miễn phí
+              <ArrowRight className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              onClick={onLogin}
+              className="text-xs font-semibold text-slate-600 underline decoration-slate-300 underline-offset-4 transition hover:text-orange-600"
+            >
+              Đã có tài khoản? Đăng nhập ngay
+            </button>
+          </div>
+        </div>
+
+        {/* App UI Preview Mockup (macOS window chrome) */}
+        <div className="mx-auto mt-14 max-w-5xl overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl shadow-slate-200/70">
+          <div className="flex items-center gap-2 border-b border-slate-100 bg-slate-50 px-4 py-3">
+            <span className="h-3 w-3 rounded-full bg-red-400" />
+            <span className="h-3 w-3 rounded-full bg-amber-400" />
+            <span className="h-3 w-3 rounded-full bg-emerald-400" />
+            <span className="ml-3 text-xs font-medium text-slate-400">
+              VisionCleanse Workspace — Dry-run Mode
+            </span>
+          </div>
+
+          <div className="grid min-h-[300px] md:grid-cols-[200px_1fr]">
+            <div className="hidden border-r border-slate-100 bg-slate-50/50 p-4 text-left text-xs md:block">
+              <div className="mb-3 font-bold text-orange-600">VisionCleanse</div>
+              <div className="space-y-1.5 text-slate-600">
+                <div className="rounded-lg bg-orange-50 px-2.5 py-1.5 font-semibold text-orange-700">
+                  Upload dataset
+                </div>
+                <div className="px-2.5 py-1.5">Dataset của tôi</div>
+                <div className="px-2.5 py-1.5">Your Work</div>
+                <div className="px-2.5 py-1.5">Cộng đồng</div>
+                <div className="px-2.5 py-1.5">Đã lưu</div>
+              </div>
+            </div>
+
+            <div className="flex flex-col items-center justify-center p-8 text-center">
+              <h3 className="text-xl font-extrabold text-slate-900">
+                Làm sạch dữ liệu, chuẩn hóa mô hình
+              </h3>
+              <div className="mt-4 inline-flex rounded-full bg-slate-100 p-1 text-xs font-bold">
+                <span className="rounded-full bg-slate-900 px-4 py-1 text-white">Dry-run</span>
+                <span className="px-4 py-1 text-slate-500">Quarantine</span>
+              </div>
+              <div className="mt-6 w-full max-w-md rounded-2xl border-2 border-dashed border-orange-300 bg-orange-50/40 p-6">
+                <FileArchive className="mx-auto mb-2 h-8 w-8 text-orange-600" />
+                <p className="text-xs font-bold text-slate-800">
+                  Import file dataset .zip (Classic hoặc YOLO)
+                </p>
+                <p className="mt-1 text-[11px] text-slate-500">
+                  Chống Zip-Slip · Kiểm tra MD5 + pHash + dHash tự động
+                </p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* 2. Workflows Section */}
+      <section id="workflows" className="mx-auto max-w-6xl px-5 py-20">
+        <div className="grid gap-6 md:grid-cols-2 md:items-end">
+          <div>
+            <span className="text-xs font-extrabold uppercase tracking-widest text-orange-600">
+              Quy trình làm sạch
+            </span>
+            <h2 className="mt-2 text-3xl font-black tracking-tight text-slate-900 sm:text-4xl">
+              Trợ thủ chuẩn bị dataset của bạn
+            </h2>
+          </div>
+          <p className="text-sm leading-relaxed text-slate-500">
+            Chỉ cần tải file .zip lên. VisionCleanse tự nhận diện bố cục, tính hash, nhóm ảnh trùng
+            lặp, kiểm tra sức khỏe nhãn và giữ toàn bộ kết quả sẵn sàng để bạn duyệt lại.
+          </p>
+        </div>
+
+        {/* Pill tabs */}
+        <div className="mt-8 flex flex-wrap gap-2">
+          {WORKFLOW_TABS.map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => setActiveTab(t.id)}
+              className={`rounded-full px-5 py-2 text-xs font-bold transition ${
+                activeTab === t.id
+                  ? "border border-orange-500 bg-orange-50 text-orange-700"
+                  : "border border-slate-200 bg-white text-slate-600 hover:border-orange-300"
+              }`}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+
+        {/* Feature Card */}
+        <div className="mt-6 grid gap-8 rounded-3xl bg-slate-50 p-8 sm:p-10 lg:grid-cols-2 lg:items-center">
+          <div>
+            <h3 className="text-2xl font-black text-slate-900">{currentWf.heading}</h3>
+            <p className="mt-2 text-sm font-semibold text-orange-600">{currentWf.subheading}</p>
+            <p className="mt-4 text-sm leading-relaxed text-slate-600">{currentWf.body}</p>
+            <ul className="mt-5 space-y-2">
+              {currentWf.bullets.map((b) => (
+                <li key={b} className="flex items-center gap-2 text-sm text-slate-700">
+                  <CheckCircle2 className="h-4 w-4 shrink-0 text-orange-600" />
+                  <span>{b}</span>
+                </li>
+              ))}
+            </ul>
+            <button
+              type="button"
+              onClick={onRegister}
+              className="mt-7 inline-flex items-center gap-2 rounded-full bg-slate-900 px-6 py-2.5 text-xs font-bold text-white transition hover:bg-orange-600"
+            >
+              Dùng thử ngay
+              <ArrowRight className="h-3.5 w-3.5" />
+            </button>
+          </div>
+
+          <div className="flex min-h-[260px] flex-col items-center justify-center rounded-2xl border border-slate-200 bg-white p-8 shadow-sm">
+            <div className="mb-4 flex h-16 w-16 items-center justify-center rounded-2xl bg-gradient-to-br from-orange-500 to-amber-400 text-white shadow-md">
+              <CurrentWfIcon className="h-8 w-8" />
+            </div>
+            <p className="text-base font-extrabold text-slate-900">{currentWf.label}</p>
+            <p className="mt-1 max-w-xs text-center text-xs text-slate-500">
+              Xuất báo cáo `report.json`, `report.html`, `conflict_report.csv` và 25 biểu đồ PNG.
+            </p>
+          </div>
+        </div>
+      </section>
+
+      {/* 3. Integrations Marquee */}
+      <section id="integrations" className="overflow-hidden border-y border-slate-100 bg-slate-50/50 py-20">
+        <div className="mx-auto max-w-3xl px-5 text-center">
+          <h2 className="text-3xl font-black tracking-tight text-slate-900 sm:text-4xl">
+            Một không gian. Kết nối mọi công cụ.
+          </h2>
+          <p className="mt-3 text-sm text-slate-500 sm:text-base">
+            Tương thích mượt với định dạng dữ liệu, thư viện xử lý ảnh và nền tảng huấn luyện phổ biến.
+          </p>
+        </div>
+
+        <div className="mt-12 overflow-hidden">
+          <div className="animate-marquee gap-4">
+            {[...INTEGRATIONS, ...INTEGRATIONS].map((name, i) => (
+              <div
+                key={`${name}-${i}`}
+                className="flex shrink-0 items-center gap-2.5 rounded-2xl border border-slate-200 bg-white px-7 py-4 text-sm font-bold text-slate-800 shadow-xs"
+              >
+                <Database className="h-4 w-4 text-orange-600" />
+                <span>{name}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      {/* 4. Security Section */}
+      <section id="security" className="mx-auto max-w-6xl px-5 py-20">
+        <div className="grid gap-6 md:grid-cols-2 md:items-end">
+          <div>
+            <span className="text-xs font-extrabold uppercase tracking-widest text-orange-600">
+              Bảo mật
+            </span>
+            <h2 className="mt-2 text-3xl font-black tracking-tight text-slate-900 sm:text-4xl">
+              An toàn &amp; Quyền riêng tư
+            </h2>
+          </div>
+          <p className="text-sm leading-relaxed text-slate-500">
+            Được thiết kế với nguyên tắc an toàn dữ liệu ngay từ lõi: không xóa cứng, kiểm soát truy
+            cập theo vai trò và giới hạn tần suất request.
+          </p>
+        </div>
+
+        <div className="mt-8 grid gap-6 rounded-3xl bg-slate-50 p-6 sm:p-8 md:grid-cols-2">
+          <div className="rounded-2xl border border-slate-200 bg-white p-7 shadow-xs">
+            <div className="mb-4 inline-flex h-11 w-11 items-center justify-center rounded-xl bg-orange-50 text-orange-600">
+              <Lock className="h-5 w-5" />
+            </div>
+            <h3 className="text-lg font-bold text-slate-900">Bảo vệ file &amp; chống Path Traversal</h3>
+            <p className="mt-2 text-sm leading-relaxed text-slate-500">
+              Kiểm tra phạm vi thư mục nghiêm ngặt, chặn Zip-Slip khi giải nén file .zip, mặc định
+              chạy Dry-run và lưu manifest.json để hoàn tác bất kỳ lúc nào.
+            </p>
+          </div>
+
+          <div className="rounded-2xl border border-slate-200 bg-white p-7 shadow-xs">
+            <div className="mb-4 inline-flex h-11 w-11 items-center justify-center rounded-xl bg-orange-50 text-orange-600">
+              <ShieldCheck className="h-5 w-5" />
+            </div>
+            <h3 className="text-lg font-bold text-slate-900">Xác thực &amp; Phân quyền RBAC</h3>
+            <p className="mt-2 text-sm leading-relaxed text-slate-500">
+              Mật khẩu băm scrypt kèm salt ngẫu nhiên, session token lưu hash SHA-256, Rate Limiting
+              chống brute-force và kiểm soát quyền sở hữu chống BOLA/IDOR.
+            </p>
+          </div>
+        </div>
+      </section>
+
+      {/* 5. CTA Section */}
+      <section className="mx-auto max-w-6xl px-5 pb-20 text-center">
+        <span className="text-xs font-extrabold uppercase tracking-widest text-orange-600">
+          Bắt đầu ngay
+        </span>
+        <h2 className="mt-2 text-3xl font-black tracking-tight text-slate-900 sm:text-4xl">
+          Dọn dataset nhanh hơn. Huấn luyện chuẩn hơn.
+        </h2>
+        <div className="mt-7 flex flex-wrap justify-center gap-3">
+          <button
+            type="button"
+            onClick={onRegister}
+            className="rounded-full bg-orange-600 px-8 py-3 text-sm font-bold text-white shadow-md transition hover:bg-orange-700"
+          >
+            Tạo tài khoản miễn phí
+          </button>
+          <button
+            type="button"
+            onClick={onLogin}
+            className="rounded-full border border-slate-300 bg-white px-8 py-3 text-sm font-bold text-slate-800 transition hover:border-orange-400 hover:text-orange-600"
+          >
+            Đăng nhập
+          </button>
+        </div>
+      </section>
+
+      {/* 6. Dark Footer with Giant Watermark */}
+      <footer className="overflow-hidden bg-slate-950 px-5 pt-16 text-slate-400">
+        <div className="mx-auto grid max-w-6xl gap-10 pb-12 sm:grid-cols-2 lg:grid-cols-4">
+          <div>
+            <h4 className="mb-3 text-xs font-bold uppercase tracking-wider text-white">
+              Sản phẩm
+            </h4>
+            <ul className="space-y-2 text-xs">
+              <li><a href="#top" className="hover:text-orange-400">Trang chủ</a></li>
+              <li><a href="#workflows" className="hover:text-orange-400">Quy trình làm sạch</a></li>
+              <li><a href="#integrations" className="hover:text-orange-400">Kết nối công cụ</a></li>
+            </ul>
+          </div>
+          <div>
+            <h4 className="mb-3 text-xs font-bold uppercase tracking-wider text-white">
+              Tài liệu
+            </h4>
+            <ul className="space-y-2 text-xs">
+              <li><span>Hướng dẫn sử dụng</span></li>
+              <li><span>Định dạng YOLO / COCO</span></li>
+              <li><span>Dry-run &amp; Quarantine</span></li>
+            </ul>
+          </div>
+          <div>
+            <h4 className="mb-3 text-xs font-bold uppercase tracking-wider text-white">
+              Bảo mật
+            </h4>
+            <ul className="space-y-2 text-xs">
+              <li><a href="#security" className="hover:text-orange-400">Phân quyền RBAC</a></li>
+              <li><span>Rate Limiting</span></li>
+              <li><span>Chính sách quyền riêng tư</span></li>
+            </ul>
+          </div>
+          <div>
+            <h4 className="mb-3 text-xs font-bold uppercase tracking-wider text-white">
+              Tài khoản
+            </h4>
+            <ul className="space-y-2 text-xs">
+              <li>
+                <button type="button" onClick={onLogin} className="hover:text-orange-400">
+                  Đăng nhập
+                </button>
+              </li>
+              <li>
+                <button type="button" onClick={onRegister} className="hover:text-orange-400">
+                  Đăng ký miễn phí
+                </button>
+              </li>
+            </ul>
+          </div>
+        </div>
+
+        <div className="mx-auto max-w-6xl border-t border-slate-800 pt-6 text-xs text-slate-500">
+          © 2026 VisionCleanse. Mã nguồn mở MIT — Làm sạch dataset Computer Vision.
+        </div>
+
+        <div className="mx-auto mt-6 max-w-7xl select-none text-center text-[13vw] font-black leading-[0.82] tracking-tighter text-slate-900 sm:text-[11vw]">
+          VISIONCLEANSE
+        </div>
+      </footer>
+    </div>
+  );
+}

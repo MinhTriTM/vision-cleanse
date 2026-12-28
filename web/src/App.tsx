@@ -47,6 +47,7 @@ import AuthView from "./components/AuthView";
 import DatasetCard from "./components/DatasetCard";
 import DuplicateGroupCard from "./components/DuplicateGroupCard";
 import HomeView from "./components/HomeView";
+import LandingView from "./components/LandingView";
 import ProfileView from "./components/ProfileView";
 import ScanForm from "./components/ScanForm";
 import type {
@@ -1401,6 +1402,15 @@ export default function App() {
         initialMode={authModalMode}
         onAuthenticated={handleAuthenticated}
         onCancel={() => setAuthModalMode(null)}
+      />
+    );
+  }
+
+  if (!authUser) {
+    return (
+      <LandingView
+        onLogin={() => setAuthModalMode("login")}
+        onRegister={() => setAuthModalMode("register")}
       />
     );
   }
