@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   ArrowRight,
   CheckCircle2,
@@ -61,6 +61,51 @@ const INTEGRATIONS = [
   "Pillow & NumPy",
   "FastAPI",
 ];
+
+function ScrollReveal({
+  children,
+  delay = 0,
+  className = "",
+}: {
+  children: ReactNode;
+  delay?: number;
+  className?: string;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [visible, setVisible] = useState(false);
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    if (typeof IntersectionObserver === "undefined") {
+      setVisible(true);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting) {
+          setVisible(true);
+          observer.unobserve(el);
+        }
+      },
+      { threshold: 0.12, rootMargin: "0px 0px -40px 0px" },
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
+  return (
+    <div
+      ref={ref}
+      style={{ transitionDelay: `${delay}ms` }}
+      className={`transform transition-all duration-700 ease-out motion-reduce:transform-none motion-reduce:transition-none ${
+        visible ? "translate-y-0 opacity-100" : "translate-y-8 opacity-0"
+      } ${className}`}
+    >
+      {children}
+    </div>
+  );
+}
 
 export default function LandingView({ onLogin, onRegister }: LandingViewProps) {
   const [iconIdx, setIconIdx] = useState(0);
@@ -174,6 +219,7 @@ export default function LandingView({ onLogin, onRegister }: LandingViewProps) {
         </div>
 
         {/* App UI Preview Mockup (macOS window chrome) */}
+        <ScrollReveal delay={120}>
         <div className="mx-auto mt-14 max-w-5xl overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl shadow-slate-200/70">
           <div className="flex items-center gap-2 border-b border-slate-100 bg-slate-50 px-4 py-3">
             <span className="h-3 w-3 rounded-full bg-red-400" />
@@ -221,10 +267,12 @@ export default function LandingView({ onLogin, onRegister }: LandingViewProps) {
             </div>
           </div>
         </div>
+        </ScrollReveal>
       </section>
 
       {/* 2. Workflows Section */}
       <section id="workflows" className="mx-auto max-w-6xl px-5 py-20">
+        <ScrollReveal>
         <div className="grid gap-6 md:grid-cols-2 md:items-end">
           <div>
             <span className="text-xs font-extrabold uppercase tracking-widest text-orange-600">
@@ -239,8 +287,10 @@ export default function LandingView({ onLogin, onRegister }: LandingViewProps) {
             lặp, kiểm tra sức khỏe nhãn và giữ toàn bộ kết quả sẵn sàng để bạn duyệt lại.
           </p>
         </div>
+        </ScrollReveal>
 
         {/* Pill tabs */}
+        <ScrollReveal delay={100}>
         <div className="mt-8 flex flex-wrap gap-2">
           {WORKFLOW_TABS.map((t) => (
             <button
@@ -297,10 +347,12 @@ export default function LandingView({ onLogin, onRegister }: LandingViewProps) {
             </p>
           </div>
         </div>
+        </ScrollReveal>
       </section>
 
       {/* 3. Integrations Marquee */}
       <section id="integrations" className="overflow-hidden border-y border-slate-100 bg-slate-50/50 py-20">
+        <ScrollReveal>
         <div className="mx-auto max-w-3xl px-5 text-center">
           <h2 className="text-3xl font-black tracking-tight text-slate-900 sm:text-4xl">
             Một không gian. Kết nối mọi công cụ.
@@ -309,7 +361,9 @@ export default function LandingView({ onLogin, onRegister }: LandingViewProps) {
             Tương thích mượt với định dạng dữ liệu, thư viện xử lý ảnh và nền tảng huấn luyện phổ biến.
           </p>
         </div>
+        </ScrollReveal>
 
+        <ScrollReveal delay={140}>
         <div className="mt-12 overflow-hidden">
           <div className="animate-marquee gap-4">
             {[...INTEGRATIONS, ...INTEGRATIONS].map((name, i) => (
@@ -323,10 +377,12 @@ export default function LandingView({ onLogin, onRegister }: LandingViewProps) {
             ))}
           </div>
         </div>
+        </ScrollReveal>
       </section>
 
       {/* 4. Security Section */}
       <section id="security" className="mx-auto max-w-6xl px-5 py-20">
+        <ScrollReveal>
         <div className="grid gap-6 md:grid-cols-2 md:items-end">
           <div>
             <span className="text-xs font-extrabold uppercase tracking-widest text-orange-600">
@@ -341,9 +397,11 @@ export default function LandingView({ onLogin, onRegister }: LandingViewProps) {
             cập theo vai trò và giới hạn tần suất request.
           </p>
         </div>
+        </ScrollReveal>
 
         <div className="mt-8 grid gap-6 rounded-3xl bg-slate-50 p-6 sm:p-8 md:grid-cols-2">
-          <div className="rounded-2xl border border-slate-200 bg-white p-7 shadow-xs">
+          <ScrollReveal delay={80}>
+          <div className="h-full rounded-2xl border border-slate-200 bg-white p-7 shadow-xs">
             <div className="mb-4 inline-flex h-11 w-11 items-center justify-center rounded-xl bg-orange-50 text-orange-600">
               <Lock className="h-5 w-5" />
             </div>
@@ -353,8 +411,10 @@ export default function LandingView({ onLogin, onRegister }: LandingViewProps) {
               chạy Dry-run và lưu manifest.json để hoàn tác bất kỳ lúc nào.
             </p>
           </div>
+          </ScrollReveal>
 
-          <div className="rounded-2xl border border-slate-200 bg-white p-7 shadow-xs">
+          <ScrollReveal delay={180}>
+          <div className="h-full rounded-2xl border border-slate-200 bg-white p-7 shadow-xs">
             <div className="mb-4 inline-flex h-11 w-11 items-center justify-center rounded-xl bg-orange-50 text-orange-600">
               <ShieldCheck className="h-5 w-5" />
             </div>
@@ -364,11 +424,13 @@ export default function LandingView({ onLogin, onRegister }: LandingViewProps) {
               chống brute-force và kiểm soát quyền sở hữu chống BOLA/IDOR.
             </p>
           </div>
+          </ScrollReveal>
         </div>
       </section>
 
       {/* 5. CTA Section */}
       <section className="mx-auto max-w-6xl px-5 pb-20 text-center">
+        <ScrollReveal>
         <span className="text-xs font-extrabold uppercase tracking-widest text-orange-600">
           Bắt đầu ngay
         </span>
@@ -391,6 +453,7 @@ export default function LandingView({ onLogin, onRegister }: LandingViewProps) {
             Đăng nhập
           </button>
         </div>
+        </ScrollReveal>
       </section>
 
       {/* 6. Dark Footer with Giant Watermark */}
