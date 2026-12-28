@@ -35,6 +35,7 @@ import {
 } from "lucide-react";
 import { chartUrl, fetchManifest, loadReportFile, restoreManifest, runScan } from "./api";
 import DuplicateGroupCard from "./components/DuplicateGroupCard";
+import HomeView from "./components/HomeView";
 import ScanForm from "./components/ScanForm";
 import type { CleanReport, ManifestEntry, ScanRequest, ScanSource, SidebarSection, TabId } from "./types";
 
@@ -84,9 +85,9 @@ function StatCard({
 }
 
 export default function App() {
-  const [dark, setDark] = useState(false);
+  const [dark, setDark] = useState(true);
   const [sidebarOpen, setSidebarOpen] = useState(true);
-  const [section, setSection] = useState<SidebarSection>("dataset");
+  const [section, setSection] = useState<SidebarSection>("home");
   const [scanMenuOpen, setScanMenuOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const [headerSearch, setHeaderSearch] = useState("");
@@ -630,6 +631,33 @@ export default function App() {
   };
 
   const renderContent = () => {
+    if (section === "home") {
+      return (
+        <HomeView
+          report={report}
+          recentCount={recentReports.length}
+          savedCount={savedItems.length}
+          onStartDeviceUpload={() => {
+            setScanSource("device");
+            setSection("upload");
+            setTab("scan");
+            setScanMenuOpen(true);
+          }}
+          onStartDriveUpload={() => {
+            setScanSource("drive");
+            setSection("upload");
+            setTab("scan");
+            setScanMenuOpen(true);
+          }}
+          onOpenCommunity={() => setSection("community")}
+          onOpenDataset={() => {
+            setSection("dataset");
+            setTab("stats");
+          }}
+        />
+      );
+    }
+
     if (section === "profile" || section === "yourwork" || section === "community" || section === "settings" || section === "saved") {
       return renderSectionPlaceholder();
     }
@@ -1127,10 +1155,7 @@ export default function App() {
             </button>
             <button
               type="button"
-              onClick={() => {
-                setSection("dataset");
-                setTab("stats");
-              }}
+              onClick={() => setSection("home")}
               className="flex items-center gap-2.5 text-left"
             >
               <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-orange-600 text-white shadow-sm">
@@ -1152,11 +1177,10 @@ export default function App() {
               type="button"
               onClick={() => {
                 setNotifOpen(false);
-                setSection("dataset");
-                setTab("stats");
+                setSection("home");
               }}
               className={`inline-flex items-center gap-2 rounded-xl px-3.5 py-2 text-sm transition ${
-                section === "dataset" && tab === "stats"
+                section === "home"
                   ? "bg-orange-50 font-bold text-orange-700 dark:bg-orange-500/15 dark:text-orange-300"
                   : "font-medium text-slate-700 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
               }`}
