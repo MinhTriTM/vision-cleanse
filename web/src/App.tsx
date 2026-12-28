@@ -159,6 +159,9 @@ export default function App() {
   const [dark, setDark] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [section, setSection] = useState<SidebarSection>("home");
+  const [datasetView, setDatasetView] = useState<"mine" | "analysis">("mine");
+  const [myDatasetQuery, setMyDatasetQuery] = useState("");
+  const [myDatasetFormat, setMyDatasetFormat] = useState("all");
   const [scanMenuOpen, setScanMenuOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const [headerSearch, setHeaderSearch] = useState("");
@@ -256,6 +259,7 @@ export default function App() {
         ...prev.slice(0, 14),
       ]);
       setSection("dataset");
+      setDatasetView("analysis");
       setTab("stats");
       showToast(
         payload.apply ? "Đã áp dụng Quarantine thành công!" : "Hoàn tất quét Dry-run!",
@@ -297,6 +301,7 @@ export default function App() {
       ]);
       setLoadModalOpen(false);
       setSection("dataset");
+      setDatasetView("analysis");
       setTab("stats");
       showToast("Đã mở file report.json!");
     } catch (err) {
@@ -414,16 +419,187 @@ export default function App() {
     );
   };
 
+  const personalDatasets = useMemo<DatasetCardData[]>(() => {
+    const items: DatasetCardData[] = [];
+    if (report) {
+      const cleanPct =
+        report.images_found > 0
+          ? Math.max(
+              0,
+              Math.min(
+                100,
+                Math.round(((report.images_found - report.to_quarantine) / report.images_found) * 100),
+              ),
+            )
+          : 100;
+      items.push({
+        id: `current-${reportDir ?? "scan"}`,
+        title: (reportDir ?? "Dataset vừa quét").split(/[\\/]/).pop() || "Dataset vừa quét",
+        description: `${report.duplicate_groups} nhóm trùng lặp · ${report.label_conflicts} xung đột nhãn · Chế độ ${report.dry_run ? "Dry-run" : "Apply"}`,
+        thumbnailGradient: "from-orange-600 via-orange-400 to-amber-200",
+        samplesCount: `${report.images_found.toLocaleString("vi-VN")} ảnh`,
+        sizeLabel: (report.splits_scanned ?? []).join("/") || "Local",
+        format: report.health?.label_diagnostics ? "YOLO" : "Classic",
+        tags: ["Cá nhân", report.dry_run ? "Dry-run" : "Đã làm sạch"],
+        author: "Tôi (vision_user)",
+        updatedAt: "Vừa xong",
+        version: "local",
+        license: "Nội bộ",
+        labeled: Boolean(report.health?.label_diagnostics),
+        qualityScore: cleanPct,
+        downloads: 0,
+        stars: 0,
+        notebooks: 1,
+        path: reportDir ?? undefined,
+        reportPath: reportDir ? `${reportDir}/report.json` : undefined,
+      });
+    }
+    return [...items, ...SAMPLE_DATASETS];
+  }, [report, reportDir]);
+
+  const filteredPersonalDatasets = useMemo(() => {
+    const q = myDatasetQuery.trim().toLowerCase();
+    return personalDatasets.filter((ds) => {
+      if (myDatasetFormat !== "all" && ds.format !== myDatasetFormat) return false;
+      if (q && !`${ds.title} ${ds.description} ${ds.tags.join(" ")}`.toLowerCase().includes(q)) {
+        return false;
+      }
+      return true;
+    });
+  }, [personalDatasets, myDatasetQuery, myDatasetFormat]);
+
+  const toggleSaveCard = (ds: DatasetCardData) => {
+    if (savedItems.some((s) => s.id === ds.id)) {
+      setSavedItems((prev) => prev.filter((s) => s.id !== ds.id));
+      showToast(`Đã bỏ lưu "${ds.title}"`);
+    } else {
+      setSavedItems((prev) => [
+        {
+          id: ds.id,
+          title: ds.title,
+          subtitle: `${ds.samplesCount} · ${ds.sizeLabel} · ${ds.format} (${ds.version})`,
+          reportPath: ds.reportPath,
+        },
+        ...prev,
+      ]);
+      showToast(`Đã lưu "${ds.title}" vào Đã lưu!`);
+    }
+  };
+
+  const renderPersonalDatasets = () => (
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h2 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
+            Dataset của tôi
+          </h2>
+          <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+            Quản lý toàn bộ dataset cá nhân, xem nhanh chất lượng và mở phân tích làm sạch.
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => setLoadModalOpen(true)}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-bold text-slate-700 transition hover:border-orange-300 hover:bg-orange-50 hover:text-orange-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+          >
+            <FileJson className="h-4 w-4" /> Mở report.json
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setScanSource("device");
+              setSection("upload");
+              setTab("scan");
+              setScanMenuOpen(true);
+            }}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-orange-600 px-4 py-2 text-xs font-bold text-white shadow-sm transition hover:bg-orange-700"
+          >
+            <UploadCloud className="h-4 w-4" /> Upload dataset mới
+          </button>
+        </div>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-slate-200/80 bg-white p-3.5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+        <div className="relative min-w-[220px] flex-1">
+          <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+          <input
+            type="search"
+            value={myDatasetQuery}
+            onChange={(e) => setMyDatasetQuery(e.target.value)}
+            placeholder="Tìm trong dataset cá nhân..."
+            className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2 pl-9 pr-3 text-sm outline-none focus:border-orange-500 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+          />
+        </div>
+        <select
+          value={myDatasetFormat}
+          onChange={(e) => setMyDatasetFormat(e.target.value)}
+          className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm outline-none focus:border-orange-500 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+        >
+          <option value="all">Tất cả định dạng</option>
+          <option value="YOLO">YOLO</option>
+          <option value="COCO">COCO</option>
+          <option value="Classification">Classification</option>
+          <option value="Classic">Classic</option>
+        </select>
+        <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+          {filteredPersonalDatasets.length} dataset
+        </span>
+      </div>
+
+      {filteredPersonalDatasets.length === 0 ? (
+        emptyState(
+          "Không tìm thấy dataset phù hợp",
+          "Thử xóa bộ lọc tìm kiếm hoặc upload dataset mới từ file .zip.",
+        )
+      ) : (
+        <div className="grid gap-5 md:grid-cols-2 xl:grid-cols-3">
+          {filteredPersonalDatasets.map((ds) => (
+            <DatasetCard
+              key={ds.id}
+              dataset={ds}
+              saved={savedItems.some((s) => s.id === ds.id)}
+              onToggleSave={toggleSaveCard}
+              onViewDetail={() => {
+                setDatasetView("analysis");
+                setTab("stats");
+              }}
+              onDownload={(item) =>
+                showToast(`Chuẩn bị tải nhanh "${item.title}" (${item.sizeLabel})`)
+              }
+            />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+
   const renderDatasetSubTabs = () => (
     <div className="mb-5 flex flex-wrap items-center gap-2 rounded-2xl border border-slate-200/80 bg-white p-2 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+      <button
+        type="button"
+        onClick={() => setDatasetView("mine")}
+        className={`inline-flex items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-semibold transition sm:text-sm ${
+          datasetView === "mine"
+            ? "bg-orange-600 text-white shadow-sm"
+            : "text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+        }`}
+      >
+        <Database className="h-4 w-4" />
+        <span>Dataset của tôi</span>
+      </button>
+      <span className="mx-0.5 hidden h-5 w-px bg-slate-200 dark:bg-slate-700 sm:block" />
       {DATASET_SUBTABS.map(({ id, label, icon: Icon }) => {
-        const active = tab === id;
+        const active = datasetView === "analysis" && tab === id;
         const badge = badges[id];
         return (
           <button
             key={id}
             type="button"
-            onClick={() => setTab(id)}
+            onClick={() => {
+              setDatasetView("analysis");
+              setTab(id);
+            }}
             className={`inline-flex items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-semibold transition sm:text-sm ${
               active
                 ? "bg-orange-600 text-white shadow-sm"
@@ -750,6 +926,10 @@ export default function App() {
 
     if (section === "profile" || section === "yourwork" || section === "community" || section === "settings" || section === "saved") {
       return renderSectionPlaceholder();
+    }
+
+    if (section === "dataset" && datasetView === "mine") {
+      return renderPersonalDatasets();
     }
 
     if (section === "upload" || tab === "scan") {
@@ -1514,8 +1694,8 @@ export default function App() {
                     title={sidebarOpen ? undefined : label}
                     onClick={() => {
                       setSection(id);
-                      if (id === "dataset" && tab === "scan") {
-                        setTab("stats");
+                      if (id === "dataset") {
+                        setDatasetView("mine");
                       }
                     }}
                     className={`flex w-full items-center rounded-xl py-2.5 text-sm transition ${
