@@ -63,10 +63,11 @@ export default function InfiniteCommunityFeed({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Auto-load next page when sentinel enters viewport (IntersectionObserver)
+  // Auto-load next page when sentinel enters viewport (IntersectionObserver).
+  // Stop observing while an error is shown so we never spam the API in a loop.
   useEffect(() => {
     const el = sentinelRef.current;
-    if (!el || !hasMore || loading) return;
+    if (!el || !initialLoaded || !hasMore || loading || error) return;
     if (typeof IntersectionObserver === "undefined") return;
     const observer = new IntersectionObserver(
       (entries) => {
@@ -78,7 +79,7 @@ export default function InfiniteCommunityFeed({
     );
     observer.observe(el);
     return () => observer.disconnect();
-  }, [hasMore, loading, loadMore]);
+  }, [initialLoaded, hasMore, loading, error, loadMore]);
 
   if (initialLoaded && items.length === 0 && !error) {
     return (
