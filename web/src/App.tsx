@@ -121,12 +121,9 @@ const SIDEBAR_ITEMS: { id: SidebarSection; label: string; icon: typeof User }[] 
 ];
 
 const DATASET_SUBTABS: { id: Exclude<TabId, "scan">; label: string; icon: typeof BarChart3 }[] = [
-  { id: "stats", label: "Thống kê", icon: BarChart3 },
-  { id: "duplicates", label: "Nhóm trùng lặp", icon: GitCompareArrows },
   { id: "conflicts", label: "Xung đột nhãn", icon: AlertTriangle },
   { id: "health", label: "Sức khỏe ảnh", icon: HeartPulse },
   { id: "charts", label: "Biểu đồ", icon: ImageIcon },
-  { id: "quarantine", label: "Quarantine", icon: Archive },
 ];
 
 function StatCard({
@@ -500,13 +497,6 @@ export default function App() {
         <div className="flex flex-wrap gap-2">
           <button
             type="button"
-            onClick={() => setLoadModalOpen(true)}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-bold text-slate-700 transition hover:border-orange-300 hover:bg-orange-50 hover:text-orange-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
-          >
-            <FileJson className="h-4 w-4" /> Mở report.json
-          </button>
-          <button
-            type="button"
             onClick={() => {
               setScanSource("device");
               setSection("upload");
@@ -562,7 +552,7 @@ export default function App() {
               onToggleSave={toggleSaveCard}
               onViewDetail={() => {
                 setDatasetView("analysis");
-                setTab("stats");
+                setTab("conflicts");
               }}
               onDownload={(item) =>
                 showToast(`Chuẩn bị tải nhanh "${item.title}" (${item.sizeLabel})`)
