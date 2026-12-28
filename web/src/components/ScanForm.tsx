@@ -1,6 +1,8 @@
 import { useState } from "react";
 import {
   AlertCircle,
+  Archive,
+  Bookmark,
   Check,
   Cloud,
   Copy,
@@ -9,16 +11,24 @@ import {
   Loader2,
   Play,
   SlidersHorizontal,
-  Archive,
 } from "lucide-react";
 import type { ScanRequest, ScanSource } from "../types";
+
+export interface SavedDatasetOption {
+  id: string;
+  title: string;
+  subtitle: string;
+  reportPath?: string;
+}
 
 interface Props {
   isScanning: boolean;
   error: string;
   defaultReportDir: string;
   source: ScanSource;
+  savedItems: SavedDatasetOption[];
   onSourceChange: (source: ScanSource) => void;
+  onOpenSaved: (item: SavedDatasetOption) => void;
   onSubmit: (payload: ScanRequest) => void;
 }
 
@@ -27,7 +37,9 @@ export default function ScanForm({
   error,
   defaultReportDir,
   source,
+  savedItems,
   onSourceChange,
+  onOpenSaved,
   onSubmit,
 }: Props) {
   const [root, setRoot] = useState("");
@@ -101,16 +113,22 @@ drive.mount('/content/drive')
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h2 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
-            {source === "drive" ? "Import từ Google Drive" : "Import từ thiết bị"}
+            {source === "drive"
+              ? "Import từ Google Drive"
+              : source === "saved"
+                ? "Import từ đã lưu"
+                : "Import từ thiết bị"}
           </h2>
           <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
             {source === "drive"
               ? "Quét thư mục đồng bộ từ Google Drive hoặc sao chép lệnh chạy trực tiếp trên Google Colab."
-              : "Nhập đường dẫn thư mục dataset (Classic hoặc YOLO) và tinh chỉnh ngưỡng phát hiện trùng lặp."}
+              : source === "saved"
+                ? "Chọn một dataset hoặc báo cáo bạn đã đánh dấu lưu để mở lại nhanh."
+                : "Nhập đường dẫn thư mục dataset (Classic hoặc YOLO) và tinh chỉnh ngưỡng phát hiện trùng lặp."}
           </p>
         </div>
 
-        <div className="inline-flex rounded-xl border border-slate-200 bg-white p-1 shadow-sm dark:border-slate-700 dark:bg-slate-900">
+        <div className="inline-flex flex-wrap rounded-xl border border-slate-200 bg-white p-1 shadow-sm dark:border-slate-700 dark:bg-slate-900">
           <button
             type="button"
             onClick={() => onSourceChange("device")}
@@ -133,6 +151,17 @@ drive.mount('/content/drive')
           >
             <Cloud className="h-3.5 w-3.5" /> Google Drive
           </button>
+          <button
+            type="button"
+            onClick={() => onSourceChange("saved")}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition ${
+              source === "saved"
+                ? "bg-orange-600 text-white shadow-sm"
+                : "text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+            }`}
+          >
+            <Bookmark className="h-3.5 w-3.5" /> Đã lưu
+          </button>
         </div>
       </div>
 
@@ -152,6 +181,41 @@ drive.mount('/content/drive')
         </div>
       )}
 
+      {source === "saved" ? (
+        <div className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+          <div className="mb-4 flex items-center gap-2 text-slate-800 dark:text-slate-100">
+            <Bookmark className="h-5 w-5 text-orange-600" />
+            <h3 className="text-base font-bold">Danh sách dataset đã lưu</h3>
+          </div>
+          {savedItems.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-slate-300 px-6 py-10 text-center text-sm text-slate-500 dark:border-slate-700 dark:text-slate-400">
+              Chưa có dataset nào trong mục <b>Đã lưu</b>. Hãy quét một dataset rồi bấm nút <b>Lưu</b> ở trang Dataset.
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {savedItems.map((item) => (
+                <div
+                  key={item.id}
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-4 dark:border-slate-700 dark:bg-slate-800/50"
+                >
+                  <div>
+                    <p className="text-sm font-bold text-slate-800 dark:text-slate-100">{item.title}</p>
+                    <p className="text-xs text-slate-500 dark:text-slate-400">{item.subtitle}</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onOpenSaved(item)}
+                    className="rounded-xl bg-orange-600 px-4 py-2 text-xs font-bold text-white shadow-sm transition hover:bg-orange-700"
+                  >
+                    Mở dataset
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      ) : (
+      <>
       {/* Section 1: Paths */}
       <div className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-sm dark:border-slate-800 dark:bg-slate-900">
         <div className="mb-4 flex items-center gap-2 text-slate-800 dark:text-slate-100">
@@ -430,6 +494,8 @@ drive.mount('/content/drive')
           </button>
         </div>
       </div>
+      </>
+      )}
     </div>
   );
 }

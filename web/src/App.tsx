@@ -639,7 +639,17 @@ export default function App() {
           error={scanError}
           defaultReportDir={reportDir ?? ""}
           source={scanSource}
+          savedItems={savedItems}
           onSourceChange={setScanSource}
+          onOpenSaved={(item) => {
+            if (item.reportPath) {
+              setReportPathInput(item.reportPath);
+              setLoadModalOpen(true);
+            } else {
+              setSection("dataset");
+              setTab("stats");
+            }
+          }}
           onSubmit={handleScanSubmit}
         />
       );
@@ -1349,6 +1359,22 @@ export default function App() {
                           >
                             <Cloud className="h-4 w-4 shrink-0" />
                             <span>Import từ Drive</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setScanSource("saved");
+                              setSection("upload");
+                              setTab("scan");
+                            }}
+                            className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-xs transition ${
+                              active && scanSource === "saved"
+                                ? "bg-orange-100/70 font-bold text-orange-700 dark:bg-orange-500/20 dark:text-orange-300"
+                                : "font-medium text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+                            }`}
+                          >
+                            <Bookmark className="h-4 w-4 shrink-0" />
+                            <span>Import từ đã lưu</span>
                           </button>
                         </div>
                       )}

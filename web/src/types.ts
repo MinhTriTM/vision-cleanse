@@ -1,4 +1,4 @@
-export type ScanSource = "device" | "drive";
+export type ScanSource = "device" | "drive" | "saved";
 
 export type SidebarSection =
   | "home"
