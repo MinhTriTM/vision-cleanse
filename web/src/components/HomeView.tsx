@@ -98,7 +98,7 @@ export default function HomeView({
       icon: HardDrive,
       onClick: onStartDeviceUpload,
       gradient:
-        "from-amber-200 via-yellow-300 to-slate-200 dark:from-amber-200/90 dark:via-yellow-300/85 dark:to-slate-200/80",
+        "from-orange-500 via-orange-400 to-amber-200 dark:from-orange-500/90 dark:via-orange-400/80 dark:to-amber-300/70",
     },
     {
       title: "Import từ Google Drive",
@@ -106,7 +106,7 @@ export default function HomeView({
       icon: Cloud,
       onClick: onStartDriveUpload,
       gradient:
-        "from-orange-200 via-amber-300 to-stone-200 dark:from-orange-200/90 dark:via-amber-300/85 dark:to-stone-200/80",
+        "from-orange-400 via-amber-300 to-orange-100 dark:from-orange-400/90 dark:via-amber-300/80 dark:to-orange-200/70",
     },
     {
       title: "Khám phá preset Cộng đồng",
@@ -114,7 +114,7 @@ export default function HomeView({
       icon: Compass,
       onClick: onOpenCommunity,
       gradient:
-        "from-yellow-200 via-orange-200 to-sky-100 dark:from-yellow-200/90 dark:via-orange-200/85 dark:to-sky-200/80",
+        "from-amber-400 via-orange-300 to-amber-100 dark:from-amber-400/90 dark:via-orange-300/80 dark:to-amber-200/70",
     },
   ];
 
@@ -230,14 +230,14 @@ export default function HomeView({
             {stats.map(({ label, value, delta, sub, icon: Icon }) => (
               <div key={label} className="space-y-3">
                 <div className="flex items-center gap-2.5">
-                  <span className="flex h-8 w-8 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200">
+                  <span className="flex h-8 w-8 items-center justify-center rounded-full border border-orange-200 bg-orange-50 text-orange-600 dark:border-orange-500/30 dark:bg-orange-500/15 dark:text-orange-300">
                     <Icon className="h-4 w-4" />
                   </span>
                   <span className="text-sm font-semibold text-slate-800 dark:text-slate-200">
                     {label}
                   </span>
                 </div>
-                <div className="border-l border-slate-200 pl-3.5 dark:border-slate-700">
+                <div className="border-l-2 border-orange-200 pl-3.5 dark:border-orange-500/30">
                   <div className="flex items-baseline gap-2">
                     <span className="text-xl font-bold text-slate-900 dark:text-white">
                       {value}
@@ -300,7 +300,7 @@ export default function HomeView({
                 <div
                   className={`relative h-28 w-full bg-gradient-to-br ${gradient} p-5`}
                 >
-                  <div className="flex h-12 w-12 items-center justify-center rounded-full bg-slate-950 text-white shadow-md transition group-hover:scale-105">
+                  <div className="flex h-12 w-12 items-center justify-center rounded-full bg-white text-orange-600 shadow-md transition group-hover:scale-105">
                     <Icon className="h-5 w-5" />
                   </div>
                 </div>
@@ -312,7 +312,7 @@ export default function HomeView({
                   <p className="mt-1.5 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
                     {desc}
                   </p>
-                  <div className="mt-6 flex items-center justify-between text-sm font-semibold text-slate-800 dark:text-slate-200">
+                  <div className="mt-6 flex items-center justify-between text-sm font-bold text-orange-600 dark:text-orange-400">
                     <span>Bắt đầu</span>
                     <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-1" />
                   </div>

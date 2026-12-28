@@ -85,7 +85,7 @@ function StatCard({
 }
 
 export default function App() {
-  const [dark, setDark] = useState(true);
+  const [dark, setDark] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [section, setSection] = useState<SidebarSection>("home");
   const [scanMenuOpen, setScanMenuOpen] = useState(false);
