@@ -152,6 +152,63 @@ class TestCoreSecurityAndValidation(unittest.TestCase):
         with self.assertRaises(ValueError):
             _deny_url_fetcher("https://example.com/pixel.png")
 
+    def test_unlabeled_test_does_not_quarantine_labeled_train(self):
+        (self.root / "images" / "test").mkdir(parents=True)
+        (self.root / "labels" / "train" / "a.txt").write_text("0 0.5 0.5 0.2 0.2\n", encoding="utf-8")
+        shutil.copy(self.root / "images" / "train" / "a.jpg", self.root / "images" / "test" / "a_unlbl.jpg")
+        rep = clean(self.root, splits=("train", "test"), dry_run=False, quarantine_dir=self.tmp / "q", report_dir=None)
+        self.assertEqual(rep["label_conflicts"], 1)
+        self.assertEqual(rep["to_quarantine"], 0)
+        self.assertTrue((self.root / "images" / "train" / "a.jpg").exists())
+        self.assertTrue((self.root / "labels" / "train" / "a.txt").exists())
+
+    def test_quarantine_inside_root_rejected(self):
+        with self.assertRaises(ValueError):
+            clean(self.root, splits=("train",), dry_run=False, quarantine_dir=self.root / "q_inside", report_dir=None)
+
+    def test_on_disk_report_includes_quarantine_and_manifest(self):
+        import json
+
+        shutil.copy(self.root / "images" / "train" / "a.jpg", self.root / "images" / "train" / "b.jpg")
+        rep_dir = self.tmp / "rep"
+        q_dir = self.tmp / "q"
+        clean(self.root, splits=("train",), dry_run=False, quarantine_dir=q_dir, report_dir=rep_dir)
+        on_disk = json.loads((rep_dir / "report.json").read_text(encoding="utf-8"))
+        self.assertEqual(on_disk["quarantine_dir"], str(q_dir))
+        self.assertEqual(on_disk["manifest"], str(q_dir / "manifest.json"))
+
+    def test_manifest_preserves_previous_entries(self):
+        import json
+        from vision_cleanse.utils import write_manifest
+
+        q_dir = self.tmp / "q_hist"
+        write_manifest(q_dir, [{"image": "first.jpg"}])
+        write_manifest(q_dir, [{"image": "second.jpg"}])
+        data = json.loads((q_dir / "manifest.json").read_text(encoding="utf-8"))
+        self.assertEqual([e["image"] for e in data], ["first.jpg", "second.jpg"])
+
+    def test_sync_coco_refuses_overwrite_same_path(self):
+        from vision_cleanse.utils import sync_coco
+
+        coco = self.tmp / "ann.json"
+        coco.write_text('{"images":[],"annotations":[]}', encoding="utf-8")
+        with self.assertRaises(ValueError):
+            sync_coco(coco, [], coco)
+
+    def test_stem_collision_preserves_keeper_label(self):
+        from PIL import Image
+
+        img_dir = self.root / "images" / "train"
+        lbl_dir = self.root / "labels" / "train"
+        # Save identical RGB copy as PNG with the same stem "a"
+        with Image.open(img_dir / "a.jpg") as im:
+            im.save(img_dir / "a.png")
+        (lbl_dir / "a.txt").write_text("0 0.5 0.5 0.2 0.2\n", encoding="utf-8")
+        rep = clean(self.root, splits=("train",), dry_run=False, quarantine_dir=self.tmp / "q_stem", report_dir=None)
+        self.assertEqual(rep["to_quarantine"], 1)
+        # Shared label must still be in place for the surviving image
+        self.assertTrue((lbl_dir / "a.txt").exists())
+
 
 if __name__ == "__main__":
     unittest.main()

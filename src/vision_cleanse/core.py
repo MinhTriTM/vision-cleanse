@@ -55,7 +55,9 @@ def resolve_group(group_id: int, group: dict, records: list[dict]) -> dict:
     # class-id tuple from the YOLO .txt file in YOLO mode. Members
     # without any class never create a conflict on their own.
     class_sets = {m["classes"] for m in members if m.get("classes")}
-    if len(class_sets) > 1:
+    has_labeled = any(bool(m.get("classes")) for m in members)
+    has_unlabeled = any(not m.get("classes") for m in members)
+    if len(class_sets) > 1 or (has_labeled and has_unlabeled):
         return {
             "group_id": group_id,
             "method": group["method"],
@@ -64,7 +66,10 @@ def resolve_group(group_id: int, group: dict, records: list[dict]) -> dict:
             "conflict": {
                 "group_id": group_id,
                 "method": group["method"],
-                "labels": sorted({m["label"] for m in members if m["label"]}),
+                "labels": sorted(
+                    {m["label"] for m in members if m["label"]}
+                    | ({"(unlabeled)"} if has_unlabeled else set())
+                ),
                 "splits": sorted({m["split"] for m in members}),
                 "files": [str(m["path"]) for m in members],
             },
@@ -210,7 +215,7 @@ def clean(
     ]
     conflicts = [r["conflict"] for r in resolved if r["conflict"] is not None]
     removals = [x for r in resolved for x in r["removed"]]
-    kept_paths = {str(r["kept"][0]["path"]) for r in resolved}
+    kept_paths = {str(k["path"]) for r in resolved for k in r["kept"]}
     scanned_splits = [s for s in unique_splits if s not in missing]
     health = run_health_checks(
         root, records, resolved, scanned_splits, min_size=min_size, yolo=yolo,
@@ -266,15 +271,7 @@ def clean(
 
         report["charts"] = generate_charts(report, records, charts_dir)
 
-    # --- Side effects (apply mode only, except reports) ---
-    if report_dir is not None:
-        from .html_report import write_html_report
-
-        report["html_report"] = str(write_html_report(report_dir, report, records))
-        utils.write_json_report(report_dir, report)
-        if conflicts:
-            utils.write_conflict_report(report_dir, conflicts)
-
+    # --- Side effects (apply mode & COCO sync before writing final reports) ---
     removed_paths = [r["path"] for r in removals]
     if coco_path is not None:
         out = Path(coco_output) if coco_output else Path(str(coco_path) + ".cleaned.json")
@@ -285,15 +282,56 @@ def clean(
 
     if not dry_run:
         qdir = Path(quarantine_dir) if quarantine_dir else Path(str(root) + "_quarantine")
-        manifest = []
-        for r in removals:
-            entry = utils.move_to_quarantine(
-                r["path"], root, qdir, label_path=r.get("label_path"),
-                allow_external=allow_external_splits,
+        if utils._is_within(qdir, root.resolve()):
+            raise ValueError(
+                f"quarantine_dir cannot be inside dataset root ({root}); "
+                "choose a sibling or external directory."
             )
-            entry.update({"reason": r["reason"], "kept_path": r["kept_path"]})
-            manifest.append(entry)
-        report["quarantine_dir"] = str(qdir)
-        report["manifest"] = str(utils.write_manifest(qdir, manifest))
+        removed_path_set = {Path(p).resolve() for p in removed_paths}
+        protected_labels: set[Path] = set()
+        for rec in records:
+            lp = rec.get("label_path")
+            if lp is None:
+                continue
+            try:
+                if Path(rec["path"]).resolve() not in removed_path_set:
+                    protected_labels.add(Path(lp).resolve())
+            except OSError:
+                continue
+
+        manifest: list[dict] = []
+        try:
+            for r in removals:
+                lp = r.get("label_path")
+                move_lbl = True
+                if lp:
+                    try:
+                        move_lbl = Path(lp).resolve() not in protected_labels
+                    except OSError:
+                        move_lbl = False
+                entry = utils.move_to_quarantine(
+                    r["path"],
+                    root,
+                    qdir,
+                    move_yolo_label=move_lbl,
+                    label_path=lp,
+                    allow_external=allow_external_splits,
+                )
+                entry.update({"reason": r["reason"], "kept_path": r["kept_path"]})
+                manifest.append(entry)
+        finally:
+            report["quarantine_dir"] = str(qdir)
+            if manifest or not (qdir / "manifest.json").exists():
+                report["manifest"] = str(utils.write_manifest(qdir, manifest))
+            else:
+                report["manifest"] = str(qdir / "manifest.json")
+
+    if report_dir is not None:
+        from .html_report import write_html_report
+
+        report["html_report"] = str(write_html_report(report_dir, report, records))
+        utils.write_json_report(report_dir, report)
+        if conflicts:
+            utils.write_conflict_report(report_dir, conflicts)
 
     return report

@@ -473,9 +473,15 @@ def move_to_quarantine(
             except ValueError:
                 label_dest = dest.with_suffix(".txt")
             label_dest = _unique_dest(label_dest, label_src)
-            label_dest.parent.mkdir(parents=True, exist_ok=True)
-            shutil.move(str(label_src), str(label_dest))
-            moved.append({"from": str(label_src), "to": str(label_dest)})
+            try:
+                label_dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.move(str(label_src), str(label_dest))
+                moved.append({"from": str(label_src), "to": str(label_dest)})
+            except Exception:
+                # Roll back the image move so image/label stay consistent.
+                if dest.exists() and not image_path.exists():
+                    shutil.move(str(dest), str(image_path))
+                raise
     return {"image": str(image_path), "quarantined_to": str(dest), "moved": moved}
 
 
@@ -502,11 +508,31 @@ def _unique_dest(dest: Path, source: Path) -> Path:
 
 
 def write_manifest(quarantine_dir: str | Path, entries: list[dict]) -> Path:
-    """Write ``manifest.json`` listing every quarantined file."""
+    """Atomically append/write ``manifest.json`` preserving prior quarantine history."""
+    import os
+    import tempfile
+
     quarantine_dir = Path(quarantine_dir)
     quarantine_dir.mkdir(parents=True, exist_ok=True)
     out = quarantine_dir / "manifest.json"
-    out.write_text(json.dumps(entries, indent=2, ensure_ascii=False), encoding="utf-8")
+    existing: list[dict] = []
+    if out.is_file():
+        try:
+            loaded = json.loads(out.read_text(encoding="utf-8"))
+            if isinstance(loaded, list):
+                existing = loaded
+        except (OSError, json.JSONDecodeError):
+            existing = []
+    merged = existing + list(entries)
+    payload = json.dumps(merged, indent=2, ensure_ascii=False)
+    fd, tmp_name = tempfile.mkstemp(dir=str(quarantine_dir), prefix=".manifest_", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(payload)
+        os.replace(tmp_name, out)
+    except Exception:
+        Path(tmp_name).unlink(missing_ok=True)
+        raise
     return out
 
 
@@ -586,7 +612,11 @@ def sync_coco(coco_path: str | Path, removed_image_paths: list[str | Path], outp
     being deleted on a guess. The original file is never
     overwritten: the cleaned copy goes to ``output_path``.
     """
-    coco = json.loads(Path(coco_path).read_text(encoding="utf-8"))
+    src_path = Path(coco_path)
+    dst_path = Path(output_path)
+    if src_path.resolve() == dst_path.resolve():
+        raise ValueError("COCO output_path must be different from coco_path (original file is never overwritten)")
+    coco = json.loads(src_path.read_text(encoding="utf-8-sig"))
     images = coco.get("images", [])
     basename_counts: dict[str, int] = {}
     for im in images:
