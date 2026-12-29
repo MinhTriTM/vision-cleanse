@@ -34,7 +34,7 @@ from typing import Any, Literal
 
 from fastapi import FastAPI, File, HTTPException, Query, Request, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
@@ -1664,9 +1664,46 @@ def _index_gallery_items(
 FEATURE_CACHE_PATH = Path(tempfile.gettempdir()) / "vision_cleanse_cache.db"
 
 
-@app.post("/api/scan")
-def api_scan(req: ScanRequest, request: Request) -> dict[str, Any]:
-    user = _require_auth(request)
+_scan_jobs_lock = threading.Lock()
+_scan_jobs_cond = threading.Condition(_scan_jobs_lock)
+_scan_jobs: dict[str, dict[str, Any]] = {}
+
+
+def _job_public_snapshot(job: dict[str, Any], *, include_result: bool = True) -> dict[str, Any]:
+    snap: dict[str, Any] = {
+        "job_id": job["job_id"],
+        "name": job["name"],
+        "mode": job["mode"],
+        "status": job["status"],
+        "progress": job["progress"],
+        "stage": job["stage"],
+        "detail": job["detail"],
+        "started_at": job["started_at"],
+        "finished_at": job["finished_at"],
+        "error": job["error"],
+        "version": job["version"],
+    }
+    if include_result and job.get("result") is not None:
+        snap["result"] = job["result"]
+    elif job.get("summary") is not None:
+        snap["summary"] = job["summary"]
+    return snap
+
+
+def _prune_scan_jobs_locked() -> None:
+    if len(_scan_jobs) <= 200:
+        return
+    removable = [
+        (j["created_ts"], jid)
+        for jid, j in _scan_jobs.items()
+        if j["status"] != "running"
+    ]
+    removable.sort()
+    for _, jid in removable[: max(0, len(_scan_jobs) - 150)]:
+        _scan_jobs.pop(jid, None)
+
+
+def _prepare_scan_params(user: Any, req: ScanRequest) -> dict[str, Any]:
     is_admin = user.role == "admin"
     root_path = _assert_path_in_scope(
         req.root, label="thư mục dataset", user_id=user.id, is_admin=is_admin
@@ -1734,6 +1771,31 @@ def api_scan(req: ScanRequest, request: Request) -> dict[str, Any]:
             for raw_p in req.skip_removals
         ]
 
+    return {
+        "root_path": root_path,
+        "report_dir": report_dir,
+        "charts_dir": charts_dir,
+        "coco": coco,
+        "qdir": qdir,
+        "safe_overrides": safe_overrides,
+        "safe_skips": safe_skips,
+    }
+
+
+def _execute_scan_request(
+    user: Any,
+    req: ScanRequest,
+    params: dict[str, Any],
+    on_progress=None,
+) -> dict[str, Any]:
+    root_path: Path = params["root_path"]
+    report_dir: str = params["report_dir"]
+    charts_dir: str | None = params["charts_dir"]
+    coco: str | None = params["coco"]
+    qdir: str | None = params["qdir"]
+    safe_overrides: dict[int, str] | None = params["safe_overrides"]
+    safe_skips: list[str] | None = params["safe_skips"]
+
     captured: dict[str, Any] = {}
 
     def _on_scan_complete(records, resolved, health, final_report):
@@ -1762,6 +1824,7 @@ def api_scan(req: ScanRequest, request: Request) -> dict[str, Any]:
             skip_removals=safe_skips,
             cache_path=FEATURE_CACHE_PATH,
             on_complete=_on_scan_complete,
+            on_progress=on_progress,
         )
     except (FileNotFoundError, NotADirectoryError, ValueError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -1820,6 +1883,172 @@ def api_scan(req: ScanRequest, request: Request) -> dict[str, Any]:
         "report_dir": report_dir,
         "charts": charts_list,
     }
+
+
+@app.post("/api/scan")
+def api_scan(req: ScanRequest, request: Request) -> dict[str, Any]:
+    user = _require_auth(request)
+    params = _prepare_scan_params(user, req)
+    return _execute_scan_request(user, req, params)
+
+
+@app.post("/api/scan/jobs", status_code=202)
+def api_create_scan_job(req: ScanRequest, request: Request) -> dict[str, Any]:
+    """Queue a non-blocking dataset scan and stream live progress over SSE."""
+    user = _require_auth(request)
+    params = _prepare_scan_params(user, req)
+    root_path: Path = params["root_path"]
+    job_id = f"job-{secrets.token_hex(6)}"
+    now_str = time.strftime("%H:%M:%S")
+    job: dict[str, Any] = {
+        "job_id": job_id,
+        "user_id": user.id,
+        "name": root_path.name or str(root_path),
+        "mode": "apply" if req.apply else "preview",
+        "status": "running",
+        "progress": 0,
+        "stage": "queued",
+        "detail": "Đang khởi tạo tác vụ...",
+        "started_at": now_str,
+        "finished_at": None,
+        "error": None,
+        "result": None,
+        "summary": None,
+        "version": 1,
+        "created_ts": time.time(),
+    }
+    with _scan_jobs_cond:
+        _scan_jobs[job_id] = job
+        _prune_scan_jobs_locked()
+        _scan_jobs_cond.notify_all()
+
+    def _update(pct: int, stage: str, detail: str = "") -> None:
+        with _scan_jobs_cond:
+            target = _scan_jobs.get(job_id)
+            if target is None:
+                return
+            target["progress"] = max(0, min(100, int(pct)))
+            target["stage"] = stage
+            target["detail"] = detail
+            target["version"] += 1
+            _scan_jobs_cond.notify_all()
+
+    def _runner() -> None:
+        try:
+            res = _execute_scan_request(user, req, params, on_progress=_update)
+            with _scan_jobs_cond:
+                target = _scan_jobs.get(job_id)
+                if target is None:
+                    return
+                target["status"] = "done"
+                target["progress"] = 100
+                target["stage"] = "done"
+                target["detail"] = "Hoàn tất"
+                target["finished_at"] = time.strftime("%H:%M:%S")
+                target["result"] = res
+                rep = res.get("report") or {}
+                target["summary"] = {
+                    "images": int(rep.get("images_found") or 0),
+                    "duplicate_groups": int(rep.get("duplicate_groups") or 0),
+                    "report_dir": res.get("report_dir"),
+                }
+                target["version"] += 1
+                _scan_jobs_cond.notify_all()
+        except HTTPException as exc:
+            with _scan_jobs_cond:
+                target = _scan_jobs.get(job_id)
+                if target is None:
+                    return
+                target["status"] = "error"
+                target["stage"] = "error"
+                target["error"] = str(exc.detail)
+                target["detail"] = str(exc.detail)
+                target["finished_at"] = time.strftime("%H:%M:%S")
+                target["version"] += 1
+                _scan_jobs_cond.notify_all()
+        except Exception:  # noqa: BLE001
+            with _scan_jobs_cond:
+                target = _scan_jobs.get(job_id)
+                if target is None:
+                    return
+                target["status"] = "error"
+                target["stage"] = "error"
+                target["error"] = "Lỗi trong quá trình phân tích dataset."
+                target["detail"] = target["error"]
+                target["finished_at"] = time.strftime("%H:%M:%S")
+                target["version"] += 1
+                _scan_jobs_cond.notify_all()
+
+    threading.Thread(target=_runner, name=f"vc-scan-{job_id}", daemon=True).start()
+    return _job_public_snapshot(job, include_result=False)
+
+
+@app.get("/api/scan/jobs")
+def api_list_scan_jobs(request: Request) -> dict[str, Any]:
+    user = _require_auth(request)
+    is_admin = user.role == "admin"
+    with _scan_jobs_lock:
+        items = [
+            _job_public_snapshot(j, include_result=False)
+            for j in sorted(_scan_jobs.values(), key=lambda x: x["created_ts"], reverse=True)
+            if j["user_id"] == user.id or is_admin
+        ][:20]
+    return {"items": items}
+
+
+@app.get("/api/scan/jobs/{job_id}")
+def api_get_scan_job(job_id: str, request: Request) -> dict[str, Any]:
+    user = _require_auth(request)
+    with _scan_jobs_lock:
+        job = _scan_jobs.get(job_id)
+        if job is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy tác vụ quét.")
+        if job["user_id"] != user.id and user.role != "admin":
+            raise HTTPException(status_code=403, detail="Bạn không có quyền truy cập tác vụ này.")
+        return _job_public_snapshot(job, include_result=True)
+
+
+@app.get("/api/scan/jobs/{job_id}/events")
+def api_stream_scan_job_events(job_id: str, request: Request) -> StreamingResponse:
+    user = _require_auth(request)
+    with _scan_jobs_lock:
+        job = _scan_jobs.get(job_id)
+        if job is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy tác vụ quét.")
+        if job["user_id"] != user.id and user.role != "admin":
+            raise HTTPException(status_code=403, detail="Bạn không có quyền truy cập tác vụ này.")
+
+    def _event_stream():
+        last_version = 0
+        while True:
+            with _scan_jobs_cond:
+                current = _scan_jobs.get(job_id)
+                if current is None:
+                    break
+                if current["version"] == last_version and current["status"] == "running":
+                    _scan_jobs_cond.wait(timeout=15.0)
+                    current = _scan_jobs.get(job_id)
+                    if current is None:
+                        break
+                    if current["version"] == last_version and current["status"] == "running":
+                        yield ": ping\n\n"
+                        continue
+                last_version = current["version"]
+                snap = _job_public_snapshot(current, include_result=current["status"] == "done")
+                is_terminal = current["status"] in ("done", "error")
+            yield f"data: {json.dumps(snap, ensure_ascii=False)}\n\n"
+            if is_terminal:
+                break
+
+    return StreamingResponse(
+        _event_stream(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
 
 
 @app.get("/api/scans/history")

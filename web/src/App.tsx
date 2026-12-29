@@ -46,6 +46,7 @@ import {
   fetchNotifications,
   fetchSavedDatasets,
   fetchScanHistory,
+  fetchScanJob,
   fetchUserSettings,
   loadReportFile,
   logoutAccount,
@@ -53,14 +54,16 @@ import {
   markNotificationRead,
   removeDatasetBookmark,
   restoreManifest,
-  runScan,
   saveDatasetBookmark,
   searchDatasetsAndUsers,
+  startScanJob,
+  subscribeScanJobEvents,
   updateDatasetVisibility,
   updateUserSettings,
   type CleaningPreset,
   type NotificationItem,
   type ScanHistoryItem,
+  type ScanJobStatus,
   type SearchResultResponse,
 } from "./api";
 import AuthView from "./components/AuthView";
@@ -114,6 +117,9 @@ interface BackgroundJob {
   name: string;
   mode: "preview" | "apply";
   status: "running" | "done" | "error";
+  progress?: number;
+  stage?: string;
+  detail?: string;
   startedAt: string;
   finishedAt?: string;
   images?: number;
@@ -282,6 +288,13 @@ export default function App() {
   const [viewedUser, setViewedUser] = useState<AuthUser | null>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const toastTimerRef = useRef<number | null>(null);
+  const jobCleanupsRef = useRef<Array<() => void>>([]);
+  useEffect(() => {
+    return () => {
+      for (const stop of jobCleanupsRef.current) stop();
+      jobCleanupsRef.current = [];
+    };
+  }, []);
   const [recentReports, setRecentReports] = useState<{ path: string; name: string; images: number; time: string }[]>([]);
   const [savedItems, setSavedItems] = useState<{ id: string; title: string; subtitle: string; reportPath?: string }[]>([]);
   const [myDbDatasets, setMyDbDatasets] = useState<DatasetCardData[]>([]);
@@ -473,25 +486,78 @@ export default function App() {
   };
 
   const executeScan = async (payload: ScanRequest) => {
-    const jobId = `job-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     const jobName = payload.root.split(/[\\/]/).pop() || payload.root;
-    const newJob: BackgroundJob = {
-      id: jobId,
-      name: jobName,
-      mode: payload.apply ? "apply" : "preview",
-      status: "running",
-      startedAt: new Date().toLocaleTimeString("vi-VN"),
-    };
-
     setScanError("");
-    setBgJobs((prev) => [newJob, ...prev.slice(0, 19)]);
     setBgPanelOpen(true);
     setBgPanelMinimized(false);
+    setLastScanRequest(payload);
+
+    let initial: ScanJobStatus;
+    try {
+      initial = await startScanJob(payload);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setScanError(msg);
+      showToast(`Lỗi khi khởi tạo ${jobName}: ${msg}`, "err");
+      return;
+    }
+
+    const jobId = initial.job_id;
+    const newJob: BackgroundJob = {
+      id: jobId,
+      name: initial.name || jobName,
+      mode: payload.apply ? "apply" : "preview",
+      status: "running",
+      progress: initial.progress,
+      stage: initial.stage,
+      detail: initial.detail,
+      startedAt: initial.started_at || new Date().toLocaleTimeString("vi-VN"),
+    };
+    setBgJobs((prev) => [newJob, ...prev.slice(0, 19)]);
     showToast(`Đã bắt đầu chạy ngầm: ${jobName}`);
 
-    try {
-      setLastScanRequest(payload);
-      const res = await runScan(payload);
+    let settled = false;
+    const handleSnapshot = (snap: ScanJobStatus) => {
+      if (snap.status === "running") {
+        setBgJobs((prev) =>
+          prev.map((j) =>
+            j.id === jobId
+              ? {
+                  ...j,
+                  progress: snap.progress,
+                  stage: snap.stage,
+                  detail: snap.detail,
+                }
+              : j,
+          ),
+        );
+        return;
+      }
+      if (settled) return;
+      settled = true;
+
+      if (snap.status === "error" || !snap.result) {
+        const msg = snap.error || "Lỗi trong quá trình phân tích dataset.";
+        setScanError(msg);
+        setBgJobs((prev) =>
+          prev.map((j) =>
+            j.id === jobId
+              ? {
+                  ...j,
+                  status: "error",
+                  stage: "error",
+                  detail: msg,
+                  finishedAt: snap.finished_at || new Date().toLocaleTimeString("vi-VN"),
+                  error: msg,
+                }
+              : j,
+          ),
+        );
+        showToast(`Lỗi khi chạy ${jobName}: ${msg}`, "err");
+        return;
+      }
+
+      const res = snap.result;
       const finishedTime = new Date().toLocaleString("vi-VN");
       const reportPath = `${res.report_dir.replace(/\\/g, "/")}/report.json`;
 
@@ -501,11 +567,13 @@ export default function App() {
         setCharts(res.charts);
         setKeeperOverrides({});
         setSkippedRemovals(new Set());
+        setDupPage(1);
       } else {
         setReport((cur) => {
           if (!cur) {
             setKeeperOverrides({});
             setSkippedRemovals(new Set());
+            setDupPage(1);
             return res.report;
           }
           return cur;
@@ -513,7 +581,6 @@ export default function App() {
         setReportDir((cur) => cur ?? res.report_dir);
         setCharts((cur) => (cur.length > 0 ? cur : res.charts));
       }
-      if (!report || payload.apply) setDupPage(1);
       if (res.report.manifest) setManifestPath(res.report.manifest);
 
       setBgJobs((prev) =>
@@ -522,7 +589,10 @@ export default function App() {
             ? {
                 ...j,
                 status: "done",
-                finishedAt: new Date().toLocaleTimeString("vi-VN"),
+                progress: 100,
+                stage: "done",
+                detail: "Hoàn tất",
+                finishedAt: snap.finished_at || new Date().toLocaleTimeString("vi-VN"),
                 images: res.report.images_found,
                 duplicateGroups: res.report.duplicate_groups,
                 reportPath,
@@ -550,23 +620,41 @@ export default function App() {
           : `Hoàn tất phân tích: ${jobName}`,
       );
       refreshNotifications();
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      setScanError(msg);
-      setBgJobs((prev) =>
-        prev.map((j) =>
-          j.id === jobId
-            ? {
-                ...j,
-                status: "error",
-                finishedAt: new Date().toLocaleTimeString("vi-VN"),
-                error: msg,
-              }
-            : j,
-        ),
-      );
-      showToast(`Lỗi khi chạy ${jobName}: ${msg}`, "err");
-    }
+      if (authUser) {
+        fetchScanHistory()
+          .then((h) => setScanHistory(h.items))
+          .catch(() => {});
+      }
+    };
+
+    let pollTimer: number | null = null;
+    const stopPoll = () => {
+      if (pollTimer !== null) {
+        window.clearInterval(pollTimer);
+        pollTimer = null;
+      }
+    };
+    const startFallbackPoll = () => {
+      if (settled || pollTimer !== null) return;
+      pollTimer = window.setInterval(() => {
+        if (settled) {
+          stopPoll();
+          return;
+        }
+        void fetchScanJob(jobId)
+          .then((snap) => {
+            handleSnapshot(snap);
+            if (snap.status === "done" || snap.status === "error") stopPoll();
+          })
+          .catch(() => {});
+      }, 800);
+    };
+
+    const stopSse = subscribeScanJobEvents(jobId, handleSnapshot, startFallbackPoll);
+    jobCleanupsRef.current.push(() => {
+      stopSse();
+      stopPoll();
+    });
   };
 
   const handleScanSubmit = (payload: ScanRequest) => {
@@ -1107,15 +1195,19 @@ export default function App() {
                           <p className="font-bold text-slate-900 dark:text-white">{job.name}</p>
                           <p className="text-xs text-slate-500 dark:text-slate-400">
                             {job.mode === "apply" ? "Áp dụng cách ly" : "Xem trước"} · Bắt đầu {job.startedAt}
+                            {job.detail ? ` · ${job.detail}` : ""}
                           </p>
                         </div>
                       </div>
                       <span className="rounded-full bg-orange-100 px-3 py-1 text-[11px] font-bold text-orange-700 dark:bg-orange-500/20 dark:text-orange-300">
-                        Đang chạy ngầm...
+                        {job.progress ?? 0}%
                       </span>
                     </div>
                     <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-orange-100 dark:bg-orange-500/20">
-                      <div className="h-full w-2/3 animate-pulse rounded-full bg-orange-500" />
+                      <div
+                        className="h-full rounded-full bg-orange-500 transition-all duration-300"
+                        style={{ width: `${Math.max(4, job.progress ?? 0)}%` }}
+                      />
                     </div>
                   </div>
                 ))}
@@ -2699,31 +2791,43 @@ export default function App() {
               <>
                 <div className="max-h-48 divide-y divide-slate-100 overflow-y-auto dark:divide-slate-800">
                   {bgJobs.slice(0, 3).map((job) => (
-                    <div key={job.id} className="flex items-center justify-between gap-2 px-3.5 py-2.5 text-xs">
-                      <div className="min-w-0">
-                        <p className="truncate font-semibold text-slate-800 dark:text-slate-100">
-                          {job.name}
-                        </p>
-                        <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                          {job.status === "running"
-                            ? "Đang xử lý..."
-                            : job.status === "done"
-                              ? `${job.images ?? 0} ảnh · Xong`
-                              : "Lỗi xử lý"}
-                        </p>
+                    <div key={job.id} className="px-3.5 py-2.5 text-xs">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <p className="truncate font-semibold text-slate-800 dark:text-slate-100">
+                            {job.name}
+                          </p>
+                          <p className="truncate text-[11px] text-slate-500 dark:text-slate-400">
+                            {job.status === "running"
+                              ? job.detail || "Đang xử lý..."
+                              : job.status === "done"
+                                ? `${job.images ?? 0} ảnh · Xong`
+                                : "Lỗi xử lý"}
+                          </p>
+                        </div>
+                        {job.status === "running" ? (
+                          <span className="shrink-0 font-bold text-orange-600 dark:text-orange-400">
+                            {job.progress ?? 0}%
+                          </span>
+                        ) : job.status === "done" ? (
+                          <button
+                            type="button"
+                            onClick={() => openJobResult(job)}
+                            className="shrink-0 rounded-lg bg-orange-50 px-2.5 py-1 text-[11px] font-bold text-orange-700 hover:bg-orange-100 dark:bg-orange-500/15 dark:text-orange-300"
+                          >
+                            Xem
+                          </button>
+                        ) : (
+                          <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-red-500" />
+                        )}
                       </div>
-                      {job.status === "running" ? (
-                        <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-orange-600" />
-                      ) : job.status === "done" ? (
-                        <button
-                          type="button"
-                          onClick={() => openJobResult(job)}
-                          className="shrink-0 rounded-lg bg-orange-50 px-2.5 py-1 text-[11px] font-bold text-orange-700 hover:bg-orange-100 dark:bg-orange-500/15 dark:text-orange-300"
-                        >
-                          Xem
-                        </button>
-                      ) : (
-                        <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-red-500" />
+                      {job.status === "running" && (
+                        <div className="mt-1.5 h-1 w-full overflow-hidden rounded-full bg-orange-100 dark:bg-orange-500/20">
+                          <div
+                            className="h-full rounded-full bg-orange-500 transition-all duration-300"
+                            style={{ width: `${Math.max(4, job.progress ?? 0)}%` }}
+                          />
+                        </div>
                       )}
                     </div>
                   ))}

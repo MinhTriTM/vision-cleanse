@@ -68,6 +68,69 @@ export function runScan(payload: ScanRequest): Promise<ScanResponse> {
   });
 }
 
+export interface ScanJobStatus {
+  job_id: string;
+  name: string;
+  mode: "preview" | "apply";
+  status: "running" | "done" | "error";
+  progress: number;
+  stage: string;
+  detail: string;
+  started_at: string;
+  finished_at: string | null;
+  error: string | null;
+  version: number;
+  result?: ScanResponse;
+  summary?: { images: number; duplicate_groups: number; report_dir?: string | null };
+}
+
+export function startScanJob(payload: ScanRequest): Promise<ScanJobStatus> {
+  return jsonRequest<ScanJobStatus>("/api/scan/jobs", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function fetchScanJob(jobId: string): Promise<ScanJobStatus> {
+  return jsonRequest<ScanJobStatus>(`/api/scan/jobs/${encodeURIComponent(jobId)}`);
+}
+
+export function subscribeScanJobEvents(
+  jobId: string,
+  onUpdate: (snap: ScanJobStatus) => void,
+  onFallbackError?: () => void,
+): () => void {
+  const url = `/api/scan/jobs/${encodeURIComponent(jobId)}/events`;
+  const es = new EventSource(url, { withCredentials: true });
+  let closed = false;
+
+  const stop = () => {
+    if (!closed) {
+      closed = true;
+      es.close();
+    }
+  };
+
+  es.onmessage = (ev) => {
+    try {
+      const snap = JSON.parse(ev.data) as ScanJobStatus;
+      onUpdate(snap);
+      if (snap.status === "done" || snap.status === "error") {
+        stop();
+      }
+    } catch {
+      // Ignore malformed chunk
+    }
+  };
+
+  es.onerror = () => {
+    stop();
+    if (onFallbackError) onFallbackError();
+  };
+
+  return stop;
+}
+
 export function loadReportFile(path: string): Promise<ScanResponse> {
   return jsonRequest<ScanResponse>("/api/report/load", {
     method: "POST",

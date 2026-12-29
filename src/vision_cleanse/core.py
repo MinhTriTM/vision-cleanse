@@ -20,6 +20,7 @@ Safety contract (read this before using ``apply`` mode):
 
 from __future__ import annotations
 
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -165,6 +166,7 @@ def clean(
     skip_removals: list[str] | set[str] | tuple[str, ...] | None = None,
     cache_path: str | Path | None = None,
     on_complete=None,
+    on_progress=None,
 ) -> dict:
     """Run the MVP pipeline over ``root`` and return a report dict.
 
@@ -220,11 +222,18 @@ def clean(
         raise ValueError("Hash thresholds must be >= 0")
     if min_size < 1:
         raise ValueError("min_size must be >= 1")
+    def _emit(pct: int, stage: str, detail: str = "") -> None:
+        if on_progress is not None:
+            on_progress(max(0, min(100, int(pct))), stage, detail)
+
     unique_splits = list(dict.fromkeys(splits))
     root = Path(root)
+    _emit(5, "discover", "Đang quét cấu trúc thư mục và danh sách ảnh...")
     records, missing, layout = utils.discover(
         root, unique_splits, allow_external_splits=allow_external_splits
     )
+    total_records = len(records)
+    _emit(15, "extract", f"Đã tìm thấy {total_records} ảnh, đang trích xuất đặc trưng...")
 
     # --- Feature extraction (rings 1 + 2, single-pass + optional incremental cache) ---
     unreadable: list[str] = []
@@ -255,6 +264,21 @@ def clean(
         else:
             to_extract.append((rec, key, st.st_size, st.st_mtime_ns))
 
+    prog_lock = threading.Lock()
+    done_count = cache_hits
+    last_reported_pct = 15
+
+    def _bump_progress() -> None:
+        nonlocal done_count, last_reported_pct
+        if on_progress is None or total_records == 0:
+            return
+        with prog_lock:
+            done_count += 1
+            pct = 15 + int((done_count / total_records) * 55)
+            if pct >= last_reported_pct + 4 or done_count == total_records:
+                last_reported_pct = pct
+                on_progress(min(70, pct), "extract", f"{done_count}/{total_records} ảnh")
+
     def _extract_one(item: tuple[dict, str, int, int]) -> tuple[dict, str, int, int, dict | None, str | None]:
         rec, key, size_b, mtime_ns = item
         p = Path(rec["path"])
@@ -263,6 +287,8 @@ def clean(
             return rec, key, size_b, mtime_ns, feats, None
         except Exception as exc:  # noqa: BLE001 - any unreadable file is corrupt input, not a bug
             return rec, key, size_b, mtime_ns, None, f"{p}: {exc}"
+        finally:
+            _bump_progress()
 
     if len(to_extract) > 16:
         with ThreadPoolExecutor(max_workers=8) as pool:
@@ -286,6 +312,7 @@ def clean(
         r for p in (skip_removals or ()) if (r := _resolve_safe(p)) is not None
     }
     usable = [r for r in records if "md5" in r]
+    _emit(75, "match", f"Đang gom nhóm trùng lặp ({len(usable)} ảnh hợp lệ)...")
     groups = group_duplicates(usable, phash_threshold, dhash_threshold, near_mode)
     # group_duplicates indexes into ``usable``; resolve against it.
     resolved = [
@@ -315,6 +342,7 @@ def clean(
     removals = [x for r in resolved for x in r["removed"]]
     kept_paths = {str(k["path"]) for r in resolved for k in r["kept"]}
     scanned_splits = [s for s in unique_splits if s not in missing]
+    _emit(85, "health", "Đang kiểm tra sức khỏe ảnh và nhãn...")
     health = run_health_checks(
         root, records, resolved, scanned_splits, min_size=min_size, yolo=yolo,
         layout=layout, allow_external_splits=allow_external_splits,
@@ -365,6 +393,7 @@ def clean(
     }
 
     # --- Charts (before reports are written, so report.json lists them) ---
+    _emit(92, "report", "Đang xuất biểu đồ và báo cáo...")
     if charts_dir is not None:
         from .charts import generate_charts
 
@@ -436,4 +465,5 @@ def clean(
     if on_complete is not None:
         on_complete(records, resolved, health, report)
 
+    _emit(100, "done", "Hoàn tất")
     return report

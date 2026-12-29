@@ -536,6 +536,60 @@ class TestBackendSecurityAndDb(unittest.TestCase):
         # Another user cannot read user1's indexed gallery.
         self.assertEqual(self.client.get(f"/api/gallery?scan_id={sid1}", headers=h2).status_code, 403)
 
+    def test_scan_job_queue_and_sse_events(self):
+        import io
+        import json
+        from PIL import Image
+
+        tok1, _ = server._auth_repo.register(
+            username="jobuser1", email="job1@example.com", password="Password123!", display_name="Job 1"
+        )
+        tok2, _ = server._auth_repo.register(
+            username="jobuser2", email="job2@example.com", password="Password123!", display_name="Job 2"
+        )
+        h1 = {"Authorization": f"Bearer {tok1}"}
+        h2 = {"Authorization": f"Bearer {tok2}"}
+
+        buf = io.BytesIO()
+        img_buf = io.BytesIO()
+        Image.new("RGB", (64, 64), (20, 90, 200)).save(img_buf, format="PNG")
+        with zipfile.ZipFile(buf, "w") as zf:
+            zf.writestr("job_ds/train/a.png", img_buf.getvalue())
+            zf.writestr("job_ds/train/b.png", img_buf.getvalue())
+        r_up = self.client.post(
+            "/api/upload-zip",
+            headers=h1,
+            files={"file": ("job.zip", buf.getvalue(), "application/zip")},
+        )
+        root_dir = r_up.json()["root"]
+
+        r_start = self.client.post(
+            "/api/scan/jobs",
+            headers=h1,
+            json={"root": root_dir, "splits": ["train"], "apply": False},
+        )
+        self.assertEqual(r_start.status_code, 202)
+        job_id = r_start.json()["job_id"]
+
+        # Another user is forbidden from inspecting or subscribing to job1's SSE stream.
+        self.assertEqual(self.client.get(f"/api/scan/jobs/{job_id}", headers=h2).status_code, 403)
+        self.assertEqual(self.client.get(f"/api/scan/jobs/{job_id}/events", headers=h2).status_code, 403)
+
+        events = []
+        with self.client.stream("GET", f"/api/scan/jobs/{job_id}/events", headers=h1) as resp:
+            self.assertEqual(resp.status_code, 200)
+            self.assertIn("text/event-stream", resp.headers.get("content-type", ""))
+            for line in resp.iter_lines():
+                if line.startswith("data: "):
+                    events.append(json.loads(line[6:]))
+
+        self.assertTrue(events, "Expected SSE progress events")
+        final = events[-1]
+        self.assertEqual(final["status"], "done")
+        self.assertEqual(final["progress"], 100)
+        self.assertEqual(final["result"]["report"]["images_found"], 2)
+        self.assertEqual(final["result"]["report"]["duplicate_groups"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()
