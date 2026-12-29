@@ -440,6 +440,102 @@ class TestBackendSecurityAndDb(unittest.TestCase):
         self.assertEqual(self.client.patch(f"/api/notifications/{nid}/read", headers=headers).status_code, 200)
         self.assertEqual(self.client.get("/api/notifications", headers=headers).json()["unread_count"], 0)
 
+    def test_load_legacy_report_indexes_gallery_and_reuses_scan_id(self):
+        import json
+
+        tok1, u1 = server._auth_repo.register(
+            username="leguser1", email="leg1@example.com", password="Password123!", display_name="Legacy 1"
+        )
+        tok2, _ = server._auth_repo.register(
+            username="leguser2", email="leg2@example.com", password="Password123!", display_name="Legacy 2"
+        )
+        h1 = {"Authorization": f"Bearer {tok1}"}
+        h2 = {"Authorization": f"Bearer {tok2}"}
+
+        ds_dir = self.tmp / "legacy_ds"
+        train_dir = ds_dir / "train"
+        train_dir.mkdir(parents=True, exist_ok=True)
+        k1 = train_dir / "keep_dup.jpg"
+        r1 = train_dir / "rem_dup.jpg"
+        c1 = train_dir / "conf_a.jpg"
+        b1 = train_dir / "blank.jpg"
+        u_extra = train_dir / "clean_extra.jpg"
+        bad = train_dir / "corrupt.jpg"
+        for p in (k1, r1, c1, b1, u_extra, bad):
+            p.write_bytes(b"fake")
+
+        legacy_report = {
+            "root": str(ds_dir),
+            "lang": "vi",
+            "clean": False,
+            "splits_scanned": ["train"],
+            "images_found": 6,
+            "images_unreadable": [str(bad)],
+            "duplicate_groups": 2,
+            "groups_exact": 2,
+            "groups_near": 0,
+            "to_quarantine": 1,
+            "label_conflicts": 1,
+            "dry_run": True,
+            "groups": [
+                {
+                    "group_id": 1,
+                    "method": "exact",
+                    "kept": [str(k1)],
+                    "removed": [str(r1)],
+                    "conflict": False,
+                },
+                {
+                    "group_id": 2,
+                    "method": "exact",
+                    "kept": [str(c1)],
+                    "removed": [],
+                    "conflict": True,
+                },
+            ],
+            "removals": [
+                {"path": str(r1), "kept_path": str(k1), "reason": "exact_duplicate"}
+            ],
+            "kept_sample": [str(b1)],
+            "health": {
+                "clean": False,
+                "counts": {"total": 1, "errors": 0, "warnings": 1},
+                "findings": [
+                    {"severity": "warning", "check": "blank", "path": str(b1), "detail": "flat"}
+                ],
+            },
+        }
+        report_file = ds_dir / "report.json"
+        report_file.write_text(json.dumps(legacy_report), encoding="utf-8")
+        server._register_root(ds_dir, u1.id)
+
+        r_load1 = self.client.post("/api/report/load", headers=h1, json={"path": str(report_file)})
+        self.assertEqual(r_load1.status_code, 200)
+        sid1 = r_load1.json()["report"]["scan_id"]
+        self.assertTrue(sid1)
+
+        r_gal = self.client.get(f"/api/gallery?scan_id={sid1}&category=all", headers=h1)
+        self.assertEqual(r_gal.status_code, 200)
+        counts = r_gal.json()["counts"]
+        self.assertEqual(counts["all"], 6)
+        self.assertEqual(counts["kept"], 3)  # keep_dup, blank, clean_extra
+        self.assertEqual(counts["removed"], 1)
+        self.assertEqual(counts["conflict"], 1)
+        self.assertEqual(counts["blank"], 1)
+        self.assertEqual(counts["corrupt"], 1)
+
+        # Reloading the same report.json reuses scan_id without duplicating gallery rows.
+        r_load2 = self.client.post("/api/report/load", headers=h1, json={"path": str(report_file)})
+        self.assertEqual(r_load2.status_code, 200)
+        self.assertEqual(r_load2.json()["report"]["scan_id"], sid1)
+        self.assertEqual(
+            self.client.get(f"/api/gallery?scan_id={sid1}&category=all", headers=h1).json()["counts"]["all"],
+            6,
+        )
+
+        # Another user cannot read user1's indexed gallery.
+        self.assertEqual(self.client.get(f"/api/gallery?scan_id={sid1}", headers=h2).status_code, 403)
+
 
 if __name__ == "__main__":
     unittest.main()

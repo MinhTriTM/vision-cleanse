@@ -45,6 +45,7 @@ for _p in (str(REPO_ROOT), str(SRC_DIR)):
         sys.path.insert(0, _p)
 
 from vision_cleanse.core import clean  # noqa: E402
+from vision_cleanse.extractors import IMAGE_EXTENSIONS  # noqa: E402
 from vision_cleanse.i18n import t  # noqa: E402
 from web.backend.application.profile_service import (  # noqa: E402
     ProfileNotFoundError,
@@ -1957,6 +1958,224 @@ def api_export_dataset_zip(request: Request) -> FileResponse:
     )
 
 
+def _ensure_gallery_for_loaded_report(
+    *,
+    user_id: str,
+    is_admin: bool,
+    report_path: Path,
+    report: dict[str, Any],
+) -> str:
+    """Reuse existing scan_id/gallery rows for a loaded report.json, or index it."""
+    raw_path_str = str(report_path)
+    resolved_str = str(report_path.resolve())
+    with contextlib.closing(_connect_db()) as con:
+        if is_admin:
+            existing = con.execute(
+                """
+                SELECT id FROM scan_history
+                WHERE report_path IN (?, ?)
+                ORDER BY created_at DESC
+                LIMIT 1
+                """,
+                (raw_path_str, resolved_str),
+            ).fetchone()
+        else:
+            existing = con.execute(
+                """
+                SELECT id FROM scan_history
+                WHERE user_id = ? AND report_path IN (?, ?)
+                ORDER BY created_at DESC
+                LIMIT 1
+                """,
+                (user_id, raw_path_str, resolved_str),
+            ).fetchone()
+
+        if existing is not None:
+            sid = str(existing["id"])
+            cnt = int(
+                con.execute(
+                    "SELECT COUNT(*) FROM scan_gallery_items WHERE scan_id = ?",
+                    (sid,),
+                ).fetchone()[0]
+            )
+            if cnt > 0:
+                return sid
+        else:
+            dry_run = bool(report.get("dry_run", True))
+            sid = generate_id("SCN", "DR" if dry_run else "AP")
+            root_str = str(report.get("root") or report_path.parent)
+            ds_name = Path(root_str).name or report_path.parent.name or "legacy_report"
+            splits_list = report.get("splits_scanned") or []
+            splits_str = (
+                ",".join(str(s) for s in splits_list)
+                if isinstance(splits_list, list)
+                else "train,val,test"
+            )
+            lang_val = str(report.get("lang") or "vi")
+            if lang_val not in ("vi", "en", "zh"):
+                lang_val = "vi"
+            near_mode_val = str(report.get("near_mode") or "or")
+            if near_mode_val not in ("or", "and"):
+                near_mode_val = "or"
+            health_counts = (report.get("health") or {}).get("counts") or {}
+            unreadable_raw = report.get("images_unreadable")
+            unreadable_cnt = len(unreadable_raw) if isinstance(unreadable_raw, list) else 0
+            con.execute(
+                """
+                INSERT INTO scan_history (
+                    id, user_id, dataset_name, root_path, report_path,
+                    quarantine_dir, manifest_path, splits, near_mode, lang, dry_run,
+                    is_clean, images_found, images_unreadable_count, duplicate_groups,
+                    groups_exact, groups_near, to_quarantine, label_conflicts,
+                    health_errors, health_warnings
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    sid,
+                    user_id,
+                    ds_name,
+                    root_str,
+                    resolved_str,
+                    report.get("quarantine_dir"),
+                    report.get("manifest"),
+                    splits_str,
+                    near_mode_val,
+                    lang_val,
+                    1 if dry_run else 0,
+                    1 if report.get("clean", True) else 0,
+                    int(report.get("images_found") or 0),
+                    unreadable_cnt,
+                    int(report.get("duplicate_groups") or 0),
+                    int(report.get("groups_exact") or 0),
+                    int(report.get("groups_near") or 0),
+                    int(report.get("to_quarantine") or 0),
+                    int(report.get("label_conflicts") or 0),
+                    int(health_counts.get("errors") or 0),
+                    int(health_counts.get("warnings") or 0),
+                ),
+            )
+            con.commit()
+
+    records_by_path: dict[str, dict[str, Any]] = {}
+    resolved_groups: list[dict[str, Any]] = []
+    removal_meta: dict[str, dict[str, str]] = {}
+    for rm in report.get("removals") or []:
+        if isinstance(rm, dict) and rm.get("path"):
+            p = str(rm["path"])
+            removal_meta[p] = {
+                "kept_path": str(rm.get("kept_path") or ""),
+                "reason": str(rm.get("reason") or ""),
+            }
+
+    def _touch(raw_p: str, *, readable: bool = True) -> None:
+        if not raw_p or raw_p in records_by_path:
+            return
+        rec: dict[str, Any] = {"path": raw_p}
+        if readable:
+            rec["md5"] = "legacy"
+        parent_name = Path(raw_p).parent.name
+        if parent_name in ("train", "val", "valid", "test"):
+            rec["split"] = parent_name
+        records_by_path[raw_p] = rec
+
+    for g in report.get("groups") or []:
+        if not isinstance(g, dict):
+            continue
+        gid = int(g.get("group_id") or 0)
+        is_conflict = bool(g.get("conflict"))
+        kept_entries: list[dict[str, Any]] = []
+        for kp in g.get("kept") or []:
+            ks = str(kp)
+            _touch(ks)
+            kept_entries.append({"path": ks})
+        removed_entries: list[dict[str, Any]] = []
+        for rp in g.get("removed") or []:
+            rs = str(rp)
+            _touch(rs)
+            meta = removal_meta.get(rs, {})
+            removed_entries.append({
+                "path": rs,
+                "kept_path": meta.get("kept_path", ""),
+                "reason": meta.get("reason", ""),
+            })
+        resolved_groups.append({
+            "group_id": gid,
+            "method": str(g.get("method") or "exact"),
+            "kept": kept_entries,
+            "removed": removed_entries,
+            "conflict": {"flag": True} if is_conflict else None,
+        })
+
+    for kp in report.get("kept_sample") or []:
+        _touch(str(kp))
+
+    health_dict = report.get("health") if isinstance(report.get("health"), dict) else {}
+    for f in health_dict.get("findings") or []:
+        if isinstance(f, dict) and f.get("path"):
+            fp = str(f["path"])
+            chk = str(f.get("check") or "")
+            _touch(fp, readable=chk not in ("corrupt", "zero_byte"))
+            if chk == "blank":
+                records_by_path[fp]["blank"] = True
+
+    for ur in report.get("images_unreadable") or []:
+        _touch(str(ur), readable=False)
+
+    raw_root = report.get("root")
+    images_found = int(report.get("images_found") or 0)
+    if raw_root and len(records_by_path) < images_found and images_found <= 20_000:
+        try:
+            scoped_root = _assert_path_in_scope(
+                raw_root, label="thư mục dataset", user_id=user_id, is_admin=is_admin
+            )
+            if scoped_root.is_dir():
+                scanned_cnt = 0
+                for dirpath, dirnames, filenames in os.walk(scoped_root):
+                    dirnames[:] = [d for d in dirnames if not d.startswith(".") and d != "quarantine"]
+                    dp = Path(dirpath)
+                    for fname in filenames:
+                        if scanned_cnt >= 20_000:
+                            break
+                        if Path(fname).suffix.lower() not in IMAGE_EXTENSIONS:
+                            continue
+                        fp = str(dp / fname)
+                        if fp not in records_by_path:
+                            _touch(fp)
+                        scanned_cnt += 1
+                    if scanned_cnt >= 20_000:
+                        break
+        except (HTTPException, OSError):
+            pass
+
+    if len(records_by_path) <= 5_000:
+        for fp, rec in records_by_path.items():
+            try:
+                scoped_f = _assert_path_in_scope(fp, user_id=user_id, is_admin=is_admin)
+                if scoped_f.is_file():
+                    rec["size"] = scoped_f.stat().st_size
+            except (HTTPException, OSError):
+                continue
+
+    safe_report = dict(report)
+    if report.get("manifest"):
+        try:
+            safe_m = _assert_path_in_scope(
+                report["manifest"], label="manifest.json", user_id=user_id, is_admin=is_admin
+            )
+            safe_report["manifest"] = str(safe_m)
+        except HTTPException:
+            safe_report["manifest"] = None
+
+    _index_gallery_items(
+        scan_id=sid,
+        records=list(records_by_path.values()),
+        resolved=resolved_groups,
+        health=health_dict,
+        report=safe_report,
+    )
+    return sid
+
+
 @app.post("/api/report/load")
 def api_load_report(req: LoadReportRequest, request: Request) -> dict[str, Any]:
     user = _require_auth(request)
@@ -1988,6 +2207,18 @@ def api_load_report(req: LoadReportRequest, request: Request) -> dict[str, Any]:
         state_updates["manifest_path"] = str(validated_m)
 
     decorated = _decorate_health(data, "vi") if isinstance(data, dict) else data
+    if isinstance(decorated, dict):
+        try:
+            loaded_scan_id = _ensure_gallery_for_loaded_report(
+                user_id=user.id,
+                is_admin=is_admin,
+                report_path=path,
+                report=decorated,
+            )
+            decorated["scan_id"] = loaded_scan_id
+            state_updates["scan_id"] = loaded_scan_id
+        except Exception:  # noqa: BLE001 - do not block loading report if indexing fails
+            pass
     state_updates["report"] = decorated
     _update_user_state(user.id, **state_updates)
     charts_list = _list_charts(path.parent / "charts")
