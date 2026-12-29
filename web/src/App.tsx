@@ -67,6 +67,7 @@ import {
   type SearchResultResponse,
 } from "./api";
 import AuthView from "./components/AuthView";
+import CommunityPostsView from "./components/CommunityPostsView";
 import DatasetCard from "./components/DatasetCard";
 import DuplicateGroupCard from "./components/DuplicateGroupCard";
 import HomeView from "./components/HomeView";
@@ -244,6 +245,7 @@ export default function App() {
   const [termsOpen, setTermsOpen] = useState(false);
   const [section, setSection] = useState<SidebarSection>("home");
   const [datasetView, setDatasetView] = useState<"mine" | "analysis">("mine");
+  const [communityTab, setCommunityTab] = useState<"datasets" | "posts">("datasets");
   const [myDatasetQuery, setMyDatasetQuery] = useState("");
   const [myDatasetFormat, setMyDatasetFormat] = useState("all");
   const [scanMenuOpen, setScanMenuOpen] = useState(false);
@@ -1347,25 +1349,61 @@ export default function App() {
       return (
         <div className="space-y-8">
           <div className="space-y-4">
-            <h2 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
-              Cộng đồng
-            </h2>
-            <InfiniteCommunityFeed
-              savedIds={new Set(savedItems.map((s) => s.id))}
-              onToggleSave={(ds) => requireAuth(() => toggleSaveCard(ds))}
-              onViewDetail={(ds) =>
-                requireAuth(() => {
-                  if (ds.reportPath) {
-                    setReportPathInput(ds.reportPath);
-                    setLoadModalOpen(true);
-                  } else {
-                    setSection("dataset");
-                    setDatasetView("mine");
-                  }
-                })
-              }
-              onRequireAuth={() => requireAuth()}
-            />
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <h2 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
+                Cộng đồng
+              </h2>
+              <div className="inline-flex rounded-xl border border-slate-200 bg-white p-1 dark:border-slate-800 dark:bg-slate-900">
+                <button
+                  type="button"
+                  onClick={() => setCommunityTab("datasets")}
+                  className={`rounded-lg px-3.5 py-1.5 text-xs font-bold transition ${
+                    communityTab === "datasets"
+                      ? "bg-orange-600 text-white shadow-xs"
+                      : "text-slate-600 hover:text-orange-600 dark:text-slate-300"
+                  }`}
+                >
+                  Dataset
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCommunityTab("posts")}
+                  className={`rounded-lg px-3.5 py-1.5 text-xs font-bold transition ${
+                    communityTab === "posts"
+                      ? "bg-orange-600 text-white shadow-xs"
+                      : "text-slate-600 hover:text-orange-600 dark:text-slate-300"
+                  }`}
+                >
+                  Bài viết
+                </button>
+              </div>
+            </div>
+
+            {communityTab === "datasets" ? (
+              <InfiniteCommunityFeed
+                readOnly={!authUser}
+                savedIds={new Set(savedItems.map((s) => s.id))}
+                onToggleSave={(ds) => requireAuth(() => toggleSaveCard(ds))}
+                onViewDetail={(ds) =>
+                  requireAuth(() => {
+                    if (ds.reportPath) {
+                      setReportPathInput(ds.reportPath);
+                      setLoadModalOpen(true);
+                    } else {
+                      setSection("dataset");
+                      setDatasetView("mine");
+                    }
+                  })
+                }
+                onRequireAuth={() => requireAuth()}
+              />
+            ) : (
+              <CommunityPostsView
+                currentUser={authUser}
+                onRequireAuth={() => requireAuth()}
+                onToast={showToast}
+              />
+            )}
           </div>
 
           <div className="space-y-4">

@@ -135,6 +135,7 @@ export interface DatasetCardData {
   downloads: number;
   stars: number;
   notebooks: number;
+  starred?: boolean;
   visibility?: "private" | "public";
   accessLevel?: "owner" | "editor" | "viewer";
   path?: string;

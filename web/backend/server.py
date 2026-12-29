@@ -822,12 +822,14 @@ def api_search(
 
 @app.get("/api/community/datasets")
 def api_community_datasets(
+    request: Request,
     cursor: str | None = Query(default=None),
     limit: int = Query(default=9, ge=1, le=30),
     q: str = Query(default="", max_length=120),
     fmt: str = Query(default="all", alias="format", max_length=32),
 ) -> dict[str, Any]:
     """Keyset/cursor-paginated public dataset listing for infinite scroll."""
+    viewer = _optional_auth(request)
     where_clauses: list[str] = ["d.visibility = 'public'"]
     params: list[Any] = []
 
@@ -864,9 +866,18 @@ def api_community_datasets(
 
     with contextlib.closing(_connect_db()) as con:
         rows = con.execute(sql, params).fetchall()
+        has_more = len(rows) > limit
+        page_rows = rows[:limit]
+        starred_ids: set[str] = set()
+        if viewer is not None and page_rows:
+            ids = [r["id"] for r in page_rows]
+            ph = ",".join("?" for _ in ids)
+            srows = con.execute(
+                f"SELECT dataset_id FROM dataset_stars WHERE user_id = ? AND dataset_id IN ({ph})",
+                [viewer.id, *ids],
+            ).fetchall()
+            starred_ids = {str(sr["dataset_id"]) for sr in srows}
 
-    has_more = len(rows) > limit
-    page_rows = rows[:limit]
     items = [
         {
             "id": r["id"],
@@ -888,6 +899,7 @@ def api_community_datasets(
             "downloads": int(r["downloads_count"]),
             "stars": int(r["stars_count"]),
             "notebooks": int(r["notebooks_count"]),
+            "starred": str(r["id"]) in starred_ids,
             "visibility": "public",
         }
         for r in page_rows
@@ -898,6 +910,703 @@ def api_community_datasets(
         else None
     )
     return {"items": items, "next_cursor": next_cursor, "has_more": has_more}
+
+
+class DatasetEventRequest(BaseModel):
+    event_type: Literal["view", "download", "use"]
+    source: Literal["home", "search", "community", "direct"] = "community"
+
+
+def _can_view_dataset(con: sqlite3.Connection, dataset_id: str, user: Any | None) -> bool:
+    ds = con.execute(
+        "SELECT id, owner_id, visibility FROM datasets WHERE id = ?",
+        (dataset_id,),
+    ).fetchone()
+    if ds is None:
+        return False
+    if ds["visibility"] == "public":
+        return True
+    if user is None:
+        return False
+    if ds["owner_id"] == user.id or user.role == "admin":
+        return True
+    shared = con.execute(
+        "SELECT 1 FROM dataset_access WHERE dataset_id = ? AND user_id = ?",
+        (dataset_id, user.id),
+    ).fetchone()
+    return shared is not None
+
+
+@app.post("/api/datasets/{dataset_id}/star")
+def api_star_dataset(dataset_id: str, request: Request) -> dict[str, Any]:
+    """Star a visible dataset idempotently and update stars_count atomically."""
+    user = _require_auth(request)
+    with contextlib.closing(_connect_db()) as con:
+        if not _can_view_dataset(con, dataset_id, user):
+            raise HTTPException(status_code=404, detail="Không tìm thấy dataset hoặc không có quyền truy cập.")
+        cur = con.execute(
+            """
+            INSERT INTO dataset_stars (user_id, dataset_id, starred_at)
+            VALUES (?, ?, datetime('now'))
+            ON CONFLICT(user_id, dataset_id) DO NOTHING
+            """,
+            (user.id, dataset_id),
+        )
+        if cur.rowcount > 0:
+            con.execute(
+                "UPDATE datasets SET stars_count = stars_count + 1 WHERE id = ?",
+                (dataset_id,),
+            )
+        stars = int(
+            con.execute("SELECT stars_count FROM datasets WHERE id = ?", (dataset_id,)).fetchone()[0]
+        )
+        con.commit()
+    return {"ok": True, "id": dataset_id, "starred": True, "stars_count": stars}
+
+
+@app.delete("/api/datasets/{dataset_id}/star")
+def api_unstar_dataset(dataset_id: str, request: Request) -> dict[str, Any]:
+    """Remove a star from a dataset idempotently and decrement stars_count safely."""
+    user = _require_auth(request)
+    with contextlib.closing(_connect_db()) as con:
+        ds = con.execute("SELECT id FROM datasets WHERE id = ?", (dataset_id,)).fetchone()
+        if ds is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy dataset.")
+        cur = con.execute(
+            "DELETE FROM dataset_stars WHERE user_id = ? AND dataset_id = ?",
+            (user.id, dataset_id),
+        )
+        if cur.rowcount > 0:
+            con.execute(
+                "UPDATE datasets SET stars_count = MAX(0, stars_count - 1) WHERE id = ?",
+                (dataset_id,),
+            )
+        stars = int(
+            con.execute("SELECT stars_count FROM datasets WHERE id = ?", (dataset_id,)).fetchone()[0]
+        )
+        con.commit()
+    return {"ok": True, "id": dataset_id, "starred": False, "stars_count": stars}
+
+
+@app.post("/api/datasets/{dataset_id}/events", status_code=201)
+def api_record_dataset_event(
+    dataset_id: str,
+    req: DatasetEventRequest,
+    request: Request,
+) -> dict[str, Any]:
+    """Record a view/download/use event in dataset_events and update counters atomically."""
+    viewer = _optional_auth(request)
+    with contextlib.closing(_connect_db()) as con:
+        if not _can_view_dataset(con, dataset_id, viewer):
+            raise HTTPException(status_code=404, detail="Không tìm thấy dataset hoặc không có quyền truy cập.")
+        ev_id = f"evt-{secrets.token_hex(6)}"
+        con.execute(
+            """
+            INSERT INTO dataset_events (id, dataset_id, user_id, event_type, source)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (ev_id, dataset_id, viewer.id if viewer is not None else None, req.event_type, req.source),
+        )
+        if req.event_type == "view":
+            con.execute("UPDATE datasets SET views_count = views_count + 1 WHERE id = ?", (dataset_id,))
+        elif req.event_type == "download":
+            con.execute("UPDATE datasets SET downloads_count = downloads_count + 1 WHERE id = ?", (dataset_id,))
+        else:
+            con.execute("UPDATE datasets SET usage_count = usage_count + 1 WHERE id = ?", (dataset_id,))
+        row = con.execute(
+            "SELECT views_count, downloads_count, usage_count FROM datasets WHERE id = ?",
+            (dataset_id,),
+        ).fetchone()
+        con.commit()
+    return {
+        "ok": True,
+        "id": ev_id,
+        "event_type": req.event_type,
+        "counts": {
+            "views": int(row["views_count"]),
+            "downloads": int(row["downloads_count"]),
+            "usage": int(row["usage_count"]),
+        },
+    }
+
+
+class PostCreateRequest(BaseModel):
+    title: str = Field(..., min_length=3, max_length=200)
+    content: str = Field(..., min_length=1, max_length=10000)
+    category: Literal["discussion", "showcase", "preset", "question", "guide"] = "discussion"
+    visibility: Literal["public", "unlisted", "private"] = "public"
+    dataset_id: str | None = Field(default=None, max_length=64)
+    tags: list[str] = Field(default_factory=list, max_length=5)
+
+
+class PostUpdateRequest(BaseModel):
+    title: str | None = Field(default=None, min_length=3, max_length=200)
+    content: str | None = Field(default=None, min_length=1, max_length=10000)
+    category: Literal["discussion", "showcase", "preset", "question", "guide"] | None = None
+    visibility: Literal["public", "unlisted", "private"] | None = None
+    tags: list[str] | None = Field(default=None, max_length=5)
+
+
+class PostCommentCreateRequest(BaseModel):
+    content: str = Field(..., min_length=1, max_length=4000)
+    parent_id: str | None = Field(default=None, max_length=64)
+
+
+def _normalize_tags(raw_tags: list[str]) -> list[str]:
+    out: list[str] = []
+    seen: set[str] = set()
+    for t in raw_tags:
+        clean_t = str(t).strip().lstrip("#")[:32]
+        if not clean_t:
+            continue
+        low = clean_t.lower()
+        if low in seen:
+            continue
+        seen.add(low)
+        out.append(clean_t)
+        if len(out) >= 5:
+            break
+    return out
+
+
+def _serialize_posts(con: sqlite3.Connection, rows: list[sqlite3.Row], viewer: Any | None) -> list[dict[str, Any]]:
+    if not rows:
+        return []
+    pids = [str(r["id"]) for r in rows]
+    ph = ",".join("?" for _ in pids)
+
+    tags_map: dict[str, list[str]] = defaultdict(list)
+    for tr in con.execute(
+        f"SELECT post_id, tag FROM post_tags WHERE post_id IN ({ph}) ORDER BY tag ASC",
+        pids,
+    ).fetchall():
+        tags_map[str(tr["post_id"])].append(str(tr["tag"]))
+
+    liked_ids: set[str] = set()
+    saved_ids: set[str] = set()
+    if viewer is not None:
+        liked_ids = {
+            str(lr["post_id"])
+            for lr in con.execute(
+                f"SELECT post_id FROM post_likes WHERE user_id = ? AND post_id IN ({ph})",
+                [viewer.id, *pids],
+            ).fetchall()
+        }
+        saved_ids = {
+            str(sr["post_id"])
+            for sr in con.execute(
+                f"SELECT post_id FROM saved_posts WHERE user_id = ? AND post_id IN ({ph})",
+                [viewer.id, *pids],
+            ).fetchall()
+        }
+
+    items: list[dict[str, Any]] = []
+    for r in rows:
+        pid = str(r["id"])
+        items.append({
+            "id": pid,
+            "title": str(r["title"]),
+            "content": str(r["content"]),
+            "category": str(r["category"]),
+            "visibility": str(r["visibility"]),
+            "dataset": (
+                {
+                    "id": str(r["dataset_id"]),
+                    "title": str(r["dataset_title"]),
+                    "format": str(r["dataset_format"]),
+                }
+                if r["dataset_id"] and r["dataset_title"]
+                else None
+            ),
+            "author": {
+                "id": str(r["author_id"]),
+                "username": str(r["author_username"]),
+                "display_name": str(r["author_display_name"]),
+                "avatar_url": r["author_avatar_url"] or None,
+            },
+            "tags": tags_map.get(pid, []),
+            "views_count": int(r["views_count"]),
+            "likes_count": int(r["likes_count"]),
+            "comments_count": int(r["comments_count"]),
+            "saves_count": int(r["saves_count"]),
+            "liked": pid in liked_ids,
+            "saved": pid in saved_ids,
+            "is_owner": viewer is not None and (str(r["author_id"]) == viewer.id or viewer.role == "admin"),
+            "created_at": str(r["created_at"]),
+            "updated_at": str(r["updated_at"]),
+        })
+    return items
+
+
+def _fetch_post_row(con: sqlite3.Connection, post_id: str) -> sqlite3.Row | None:
+    return con.execute(
+        """
+        SELECT p.id, p.author_id, p.dataset_id, p.title, p.content, p.category,
+               p.visibility, p.status, p.views_count, p.likes_count, p.comments_count,
+               p.saves_count, p.created_at, p.updated_at,
+               u.username AS author_username, u.display_name AS author_display_name,
+               u.avatar_url AS author_avatar_url,
+               d.title AS dataset_title, d.format AS dataset_format
+        FROM posts p
+        JOIN users u ON u.id = p.author_id
+        LEFT JOIN datasets d ON d.id = p.dataset_id
+        WHERE p.id = ? AND p.status != 'deleted'
+        """,
+        (post_id,),
+    ).fetchone()
+
+
+def _can_view_post(row: sqlite3.Row, viewer: Any | None) -> bool:
+    if row["status"] == "published" and row["visibility"] in ("public", "unlisted"):
+        return True
+    if viewer is None:
+        return False
+    return str(row["author_id"]) == viewer.id or viewer.role == "admin"
+
+
+@app.get("/api/posts")
+def api_list_posts(
+    request: Request,
+    cursor: str | None = Query(default=None),
+    limit: int = Query(default=10, ge=1, le=30),
+    category: str = Query(default="all", max_length=24),
+    q: str = Query(default="", max_length=120),
+    saved_only: bool = Query(default=False),
+    author_id: str | None = Query(default=None, max_length=64),
+) -> dict[str, Any]:
+    """Keyset-paginated community posts feed (public or own/saved)."""
+    viewer = _require_auth(request) if saved_only else _optional_auth(request)
+    where_clauses: list[str] = ["p.status = 'published'"]
+    params: list[Any] = []
+    join_saved = ""
+
+    if saved_only:
+        join_saved = "JOIN saved_posts sp ON sp.post_id = p.id AND sp.user_id = ?"
+        params.append(viewer.id)
+        where_clauses.append("(p.visibility = 'public' OR p.author_id = ?)")
+        params.append(viewer.id)
+    elif viewer is not None and viewer.role == "admin":
+        pass
+    elif viewer is not None:
+        where_clauses.append("(p.visibility = 'public' OR p.author_id = ?)")
+        params.append(viewer.id)
+    else:
+        where_clauses.append("p.visibility = 'public'")
+
+    if category and category != "all":
+        if category not in ("discussion", "showcase", "preset", "question", "guide"):
+            raise HTTPException(status_code=400, detail="Chuyên mục bài viết không hợp lệ.")
+        where_clauses.append("p.category = ?")
+        params.append(category)
+
+    if author_id:
+        where_clauses.append("p.author_id = ?")
+        params.append(author_id)
+
+    if q.strip():
+        like = f"%{_escape_like(q.strip())}%"
+        where_clauses.append(
+            "(p.title LIKE ? ESCAPE '\\' OR p.content LIKE ? ESCAPE '\\' OR u.display_name LIKE ? ESCAPE '\\' OR EXISTS (SELECT 1 FROM post_tags pt WHERE pt.post_id = p.id AND pt.tag LIKE ? ESCAPE '\\'))"
+        )
+        params.extend([like, like, like, like])
+
+    if cursor and "|" in cursor:
+        cur_created, cur_id = cursor.split("|", 1)
+        where_clauses.append("(p.created_at < ? OR (p.created_at = ? AND p.id < ?))")
+        params.extend([cur_created, cur_created, cur_id])
+
+    sql = f"""
+        SELECT p.id, p.author_id, p.dataset_id, p.title, p.content, p.category,
+               p.visibility, p.status, p.views_count, p.likes_count, p.comments_count,
+               p.saves_count, p.created_at, p.updated_at,
+               u.username AS author_username, u.display_name AS author_display_name,
+               u.avatar_url AS author_avatar_url,
+               d.title AS dataset_title, d.format AS dataset_format
+        FROM posts p
+        JOIN users u ON u.id = p.author_id
+        LEFT JOIN datasets d ON d.id = p.dataset_id
+        {join_saved}
+        WHERE {' AND '.join(where_clauses)}
+        ORDER BY p.created_at DESC, p.id DESC
+        LIMIT ?
+    """
+    params.append(limit + 1)
+
+    with contextlib.closing(_connect_db()) as con:
+        rows = con.execute(sql, params).fetchall()
+        has_more = len(rows) > limit
+        page_rows = rows[:limit]
+        items = _serialize_posts(con, page_rows, viewer)
+
+    next_cursor = (
+        f"{page_rows[-1]['created_at']}|{page_rows[-1]['id']}"
+        if has_more and page_rows
+        else None
+    )
+    return {"items": items, "next_cursor": next_cursor, "has_more": has_more}
+
+
+@app.get("/api/saved-posts")
+def api_list_saved_posts(
+    request: Request,
+    limit: int = Query(default=20, ge=1, le=50),
+) -> dict[str, Any]:
+    """Return posts bookmarked by the authenticated user."""
+    user = _require_auth(request)
+    with contextlib.closing(_connect_db()) as con:
+        rows = con.execute(
+            """
+            SELECT p.id, p.author_id, p.dataset_id, p.title, p.content, p.category,
+                   p.visibility, p.status, p.views_count, p.likes_count, p.comments_count,
+                   p.saves_count, p.created_at, p.updated_at,
+                   u.username AS author_username, u.display_name AS author_display_name,
+                   u.avatar_url AS author_avatar_url,
+                   d.title AS dataset_title, d.format AS dataset_format
+            FROM saved_posts sp
+            JOIN posts p ON p.id = sp.post_id
+            JOIN users u ON u.id = p.author_id
+            LEFT JOIN datasets d ON d.id = p.dataset_id
+            WHERE sp.user_id = ? AND p.status = 'published'
+              AND (p.visibility = 'public' OR p.author_id = ?)
+            ORDER BY sp.saved_at DESC
+            LIMIT ?
+            """,
+            (user.id, user.id, limit),
+        ).fetchall()
+        items = _serialize_posts(con, rows, user)
+    return {"items": items}
+
+
+@app.post("/api/posts", status_code=201)
+def api_create_post(req: PostCreateRequest, request: Request) -> dict[str, Any]:
+    """Create a new community post with optional tags and dataset link."""
+    user = _require_auth(request)
+    title = req.title.strip()
+    content = req.content.strip()
+    if len(title) < 3 or not content:
+        raise HTTPException(status_code=400, detail="Tiêu đề tối thiểu 3 ký tự và nội dung không được để trống.")
+    tags = _normalize_tags(req.tags)
+    dataset_id = req.dataset_id.strip() if req.dataset_id and req.dataset_id.strip() else None
+    post_id = f"pst-{secrets.token_hex(6)}"
+
+    with contextlib.closing(_connect_db()) as con:
+        if dataset_id is not None and not _can_view_dataset(con, dataset_id, user):
+            raise HTTPException(status_code=404, detail="Không tìm thấy dataset đính kèm hoặc không có quyền truy cập.")
+        con.execute(
+            """
+            INSERT INTO posts (id, author_id, dataset_id, title, content, category, visibility, status)
+            VALUES (?, ?, ?, ?, ?, ?, ?, 'published')
+            """,
+            (post_id, user.id, dataset_id, title, content, req.category, req.visibility),
+        )
+        for tg in tags:
+            con.execute(
+                "INSERT INTO post_tags (post_id, tag) VALUES (?, ?) ON CONFLICT DO NOTHING",
+                (post_id, tg),
+            )
+        con.commit()
+        row = _fetch_post_row(con, post_id)
+        item = _serialize_posts(con, [row], user)[0] if row is not None else {}
+    return item
+
+
+def _fetch_post_comments(con: sqlite3.Connection, post_id: str, post_author_id: str, viewer: Any | None) -> list[dict[str, Any]]:
+    rows = con.execute(
+        """
+        SELECT c.id, c.post_id, c.author_id, c.parent_id, c.content, c.created_at, c.updated_at,
+               u.username, u.display_name, u.avatar_url
+        FROM post_comments c
+        JOIN users u ON u.id = c.author_id
+        WHERE c.post_id = ? AND c.status = 'visible'
+        ORDER BY c.created_at ASC, c.rowid ASC
+        """,
+        (post_id,),
+    ).fetchall()
+    return [
+        {
+            "id": str(r["id"]),
+            "post_id": str(r["post_id"]),
+            "parent_id": str(r["parent_id"]) if r["parent_id"] else None,
+            "content": str(r["content"]),
+            "author": {
+                "id": str(r["author_id"]),
+                "username": str(r["username"]),
+                "display_name": str(r["display_name"]),
+                "avatar_url": r["avatar_url"] or None,
+            },
+            "can_delete": viewer is not None and (
+                str(r["author_id"]) == viewer.id
+                or post_author_id == viewer.id
+                or viewer.role == "admin"
+            ),
+            "created_at": str(r["created_at"]),
+            "updated_at": str(r["updated_at"]),
+        }
+        for r in rows
+    ]
+
+
+@app.get("/api/posts/{post_id}")
+def api_get_post(
+    post_id: str,
+    request: Request,
+    increment_view: bool = Query(default=True),
+) -> dict[str, Any]:
+    """Return a single post along with its visible comments."""
+    viewer = _optional_auth(request)
+    with contextlib.closing(_connect_db()) as con:
+        row = _fetch_post_row(con, post_id)
+        if row is None or not _can_view_post(row, viewer):
+            raise HTTPException(status_code=404, detail="Không tìm thấy bài viết.")
+        if increment_view:
+            con.execute("UPDATE posts SET views_count = views_count + 1 WHERE id = ?", (post_id,))
+            con.commit()
+            row = _fetch_post_row(con, post_id)
+        post = _serialize_posts(con, [row], viewer)[0]
+        post["comments"] = _fetch_post_comments(con, post_id, str(row["author_id"]), viewer)
+    return post
+
+
+@app.patch("/api/posts/{post_id}")
+def api_update_post(post_id: str, req: PostUpdateRequest, request: Request) -> dict[str, Any]:
+    user = _require_auth(request)
+    with contextlib.closing(_connect_db()) as con:
+        row = _fetch_post_row(con, post_id)
+        if row is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy bài viết.")
+        if str(row["author_id"]) != user.id and user.role != "admin":
+            raise HTTPException(status_code=403, detail="Bạn chỉ có thể chỉnh sửa bài viết của chính mình.")
+        title = req.title.strip() if req.title is not None else str(row["title"])
+        content = req.content.strip() if req.content is not None else str(row["content"])
+        if len(title) < 3 or not content:
+            raise HTTPException(status_code=400, detail="Tiêu đề tối thiểu 3 ký tự và nội dung không được để trống.")
+        category = req.category if req.category is not None else str(row["category"])
+        visibility = req.visibility if req.visibility is not None else str(row["visibility"])
+        con.execute(
+            """
+            UPDATE posts
+            SET title = ?, content = ?, category = ?, visibility = ?, updated_at = datetime('now')
+            WHERE id = ?
+            """,
+            (title, content, category, visibility, post_id),
+        )
+        if req.tags is not None:
+            con.execute("DELETE FROM post_tags WHERE post_id = ?", (post_id,))
+            for tg in _normalize_tags(req.tags):
+                con.execute(
+                    "INSERT INTO post_tags (post_id, tag) VALUES (?, ?) ON CONFLICT DO NOTHING",
+                    (post_id, tg),
+                )
+        con.commit()
+        updated = _fetch_post_row(con, post_id)
+        return _serialize_posts(con, [updated], user)[0]
+
+
+@app.delete("/api/posts/{post_id}")
+def api_delete_post(post_id: str, request: Request) -> dict[str, Any]:
+    user = _require_auth(request)
+    with contextlib.closing(_connect_db()) as con:
+        row = _fetch_post_row(con, post_id)
+        if row is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy bài viết.")
+        if str(row["author_id"]) != user.id and user.role != "admin":
+            raise HTTPException(status_code=403, detail="Bạn chỉ có thể xóa bài viết của chính mình.")
+        con.execute("UPDATE posts SET status = 'deleted', updated_at = datetime('now') WHERE id = ?", (post_id,))
+        con.commit()
+    return {"ok": True, "id": post_id}
+
+
+@app.post("/api/posts/{post_id}/like")
+def api_like_post(post_id: str, request: Request) -> dict[str, Any]:
+    user = _require_auth(request)
+    with contextlib.closing(_connect_db()) as con:
+        row = _fetch_post_row(con, post_id)
+        if row is None or not _can_view_post(row, user):
+            raise HTTPException(status_code=404, detail="Không tìm thấy bài viết.")
+        cur = con.execute(
+            "INSERT INTO post_likes (user_id, post_id) VALUES (?, ?) ON CONFLICT DO NOTHING",
+            (user.id, post_id),
+        )
+        if cur.rowcount > 0:
+            con.execute("UPDATE posts SET likes_count = likes_count + 1 WHERE id = ?", (post_id,))
+        likes = int(con.execute("SELECT likes_count FROM posts WHERE id = ?", (post_id,)).fetchone()[0])
+        con.commit()
+    return {"ok": True, "id": post_id, "liked": True, "likes_count": likes}
+
+
+@app.delete("/api/posts/{post_id}/like")
+def api_unlike_post(post_id: str, request: Request) -> dict[str, Any]:
+    user = _require_auth(request)
+    with contextlib.closing(_connect_db()) as con:
+        row = _fetch_post_row(con, post_id)
+        if row is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy bài viết.")
+        cur = con.execute(
+            "DELETE FROM post_likes WHERE user_id = ? AND post_id = ?",
+            (user.id, post_id),
+        )
+        if cur.rowcount > 0:
+            con.execute("UPDATE posts SET likes_count = MAX(0, likes_count - 1) WHERE id = ?", (post_id,))
+        likes = int(con.execute("SELECT likes_count FROM posts WHERE id = ?", (post_id,)).fetchone()[0])
+        con.commit()
+    return {"ok": True, "id": post_id, "liked": False, "likes_count": likes}
+
+
+@app.post("/api/posts/{post_id}/save")
+def api_save_post(post_id: str, request: Request) -> dict[str, Any]:
+    user = _require_auth(request)
+    with contextlib.closing(_connect_db()) as con:
+        row = _fetch_post_row(con, post_id)
+        if row is None or not _can_view_post(row, user):
+            raise HTTPException(status_code=404, detail="Không tìm thấy bài viết.")
+        cur = con.execute(
+            "INSERT INTO saved_posts (user_id, post_id) VALUES (?, ?) ON CONFLICT DO NOTHING",
+            (user.id, post_id),
+        )
+        if cur.rowcount > 0:
+            con.execute("UPDATE posts SET saves_count = saves_count + 1 WHERE id = ?", (post_id,))
+        saves = int(con.execute("SELECT saves_count FROM posts WHERE id = ?", (post_id,)).fetchone()[0])
+        con.commit()
+    return {"ok": True, "id": post_id, "saved": True, "saves_count": saves}
+
+
+@app.delete("/api/posts/{post_id}/save")
+def api_unsave_post(post_id: str, request: Request) -> dict[str, Any]:
+    user = _require_auth(request)
+    with contextlib.closing(_connect_db()) as con:
+        row = _fetch_post_row(con, post_id)
+        if row is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy bài viết.")
+        cur = con.execute(
+            "DELETE FROM saved_posts WHERE user_id = ? AND post_id = ?",
+            (user.id, post_id),
+        )
+        if cur.rowcount > 0:
+            con.execute("UPDATE posts SET saves_count = MAX(0, saves_count - 1) WHERE id = ?", (post_id,))
+        saves = int(con.execute("SELECT saves_count FROM posts WHERE id = ?", (post_id,)).fetchone()[0])
+        con.commit()
+    return {"ok": True, "id": post_id, "saved": False, "saves_count": saves}
+
+
+@app.get("/api/posts/{post_id}/comments")
+def api_list_post_comments(post_id: str, request: Request) -> dict[str, Any]:
+    viewer = _optional_auth(request)
+    with contextlib.closing(_connect_db()) as con:
+        row = _fetch_post_row(con, post_id)
+        if row is None or not _can_view_post(row, viewer):
+            raise HTTPException(status_code=404, detail="Không tìm thấy bài viết.")
+        comments = _fetch_post_comments(con, post_id, str(row["author_id"]), viewer)
+    return {"items": comments}
+
+
+@app.post("/api/posts/{post_id}/comments", status_code=201)
+def api_create_post_comment(
+    post_id: str,
+    req: PostCommentCreateRequest,
+    request: Request,
+) -> dict[str, Any]:
+    user = _require_auth(request)
+    content = req.content.strip()
+    if not content:
+        raise HTTPException(status_code=400, detail="Nội dung bình luận không được để trống.")
+    parent_id = req.parent_id.strip() if req.parent_id and req.parent_id.strip() else None
+    comment_id = f"cmt-{secrets.token_hex(6)}"
+
+    with contextlib.closing(_connect_db()) as con:
+        row = _fetch_post_row(con, post_id)
+        if row is None or not _can_view_post(row, user):
+            raise HTTPException(status_code=404, detail="Không tìm thấy bài viết.")
+        if parent_id is not None:
+            prow = con.execute(
+                "SELECT id FROM post_comments WHERE id = ? AND post_id = ? AND status = 'visible'",
+                (parent_id, post_id),
+            ).fetchone()
+            if prow is None:
+                raise HTTPException(status_code=404, detail="Không tìm thấy bình luận gốc để trả lời.")
+        con.execute(
+            """
+            INSERT INTO post_comments (id, post_id, author_id, parent_id, content, status)
+            VALUES (?, ?, ?, ?, ?, 'visible')
+            """,
+            (comment_id, post_id, user.id, parent_id, content),
+        )
+        con.execute("UPDATE posts SET comments_count = comments_count + 1 WHERE id = ?", (post_id,))
+        comments_count = int(
+            con.execute("SELECT comments_count FROM posts WHERE id = ?", (post_id,)).fetchone()[0]
+        )
+        c_row = con.execute(
+            """
+            SELECT c.id, c.post_id, c.author_id, c.parent_id, c.content, c.created_at, c.updated_at,
+                   u.username, u.display_name, u.avatar_url
+            FROM post_comments c
+            JOIN users u ON u.id = c.author_id
+            WHERE c.id = ?
+            """,
+            (comment_id,),
+        ).fetchone()
+        post_author_id = str(row["author_id"])
+        post_title = str(row["title"])
+        con.commit()
+
+    if post_author_id != user.id:
+        _create_notification(
+            user_id=post_author_id,
+            ntype="community",
+            title=f"@{user.username} đã bình luận bài viết của bạn",
+            body=post_title[:120],
+            target_type="post",
+            target_id=post_id,
+        )
+
+    return {
+        "comment": {
+            "id": str(c_row["id"]),
+            "post_id": str(c_row["post_id"]),
+            "parent_id": str(c_row["parent_id"]) if c_row["parent_id"] else None,
+            "content": str(c_row["content"]),
+            "author": {
+                "id": str(c_row["author_id"]),
+                "username": str(c_row["username"]),
+                "display_name": str(c_row["display_name"]),
+                "avatar_url": c_row["avatar_url"] or None,
+            },
+            "can_delete": True,
+            "created_at": str(c_row["created_at"]),
+            "updated_at": str(c_row["updated_at"]),
+        },
+        "comments_count": comments_count,
+    }
+
+
+@app.delete("/api/posts/{post_id}/comments/{comment_id}")
+def api_delete_post_comment(post_id: str, comment_id: str, request: Request) -> dict[str, Any]:
+    user = _require_auth(request)
+    with contextlib.closing(_connect_db()) as con:
+        post = _fetch_post_row(con, post_id)
+        if post is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy bài viết.")
+        c_row = con.execute(
+            "SELECT id, author_id FROM post_comments WHERE id = ? AND post_id = ? AND status = 'visible'",
+            (comment_id, post_id),
+        ).fetchone()
+        if c_row is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy bình luận.")
+        if (
+            str(c_row["author_id"]) != user.id
+            and str(post["author_id"]) != user.id
+            and user.role != "admin"
+        ):
+            raise HTTPException(status_code=403, detail="Bạn không có quyền xóa bình luận này.")
+        con.execute(
+            "UPDATE post_comments SET status = 'deleted', updated_at = datetime('now') WHERE id = ?",
+            (comment_id,),
+        )
+        con.execute("UPDATE posts SET comments_count = MAX(0, comments_count - 1) WHERE id = ?", (post_id,))
+        comments_count = int(
+            con.execute("SELECT comments_count FROM posts WHERE id = ?", (post_id,)).fetchone()[0]
+        )
+        con.commit()
+    return {"ok": True, "id": comment_id, "comments_count": comments_count}
 
 
 @app.get("/api/settings")

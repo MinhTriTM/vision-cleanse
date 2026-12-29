@@ -330,6 +330,146 @@ export function markAllNotificationsRead(): Promise<{ ok: boolean }> {
   return jsonRequest("/api/notifications/read-all", { method: "POST" });
 }
 
+// ---------- Dataset Stars & Events ----------
+
+export function starDataset(datasetId: string): Promise<{ ok: boolean; id: string; starred: boolean; stars_count: number }> {
+  return jsonRequest(`/api/datasets/${encodeURIComponent(datasetId)}/star`, { method: "POST" });
+}
+
+export function unstarDataset(datasetId: string): Promise<{ ok: boolean; id: string; starred: boolean; stars_count: number }> {
+  return jsonRequest(`/api/datasets/${encodeURIComponent(datasetId)}/star`, { method: "DELETE" });
+}
+
+export function recordDatasetEvent(
+  datasetId: string,
+  eventType: "view" | "download" | "use",
+  source: "home" | "search" | "community" | "direct" = "community",
+): Promise<{ ok: boolean; id: string; event_type: string; counts: { views: number; downloads: number; usage: number } }> {
+  return jsonRequest(`/api/datasets/${encodeURIComponent(datasetId)}/events`, {
+    method: "POST",
+    body: JSON.stringify({ event_type: eventType, source }),
+  });
+}
+
+// ---------- Community Posts, Likes, Saves & Comments ----------
+
+export type PostCategory = "discussion" | "showcase" | "preset" | "question" | "guide";
+
+export interface PostAuthor {
+  id: string;
+  username: string;
+  display_name: string;
+  avatar_url: string | null;
+}
+
+export interface CommunityPost {
+  id: string;
+  title: string;
+  content: string;
+  category: PostCategory;
+  visibility: "public" | "unlisted" | "private";
+  dataset: { id: string; title: string; format: string } | null;
+  author: PostAuthor;
+  tags: string[];
+  views_count: number;
+  likes_count: number;
+  comments_count: number;
+  saves_count: number;
+  liked: boolean;
+  saved: boolean;
+  is_owner: boolean;
+  created_at: string;
+  updated_at: string;
+  comments?: PostComment[];
+}
+
+export interface PostComment {
+  id: string;
+  post_id: string;
+  parent_id: string | null;
+  content: string;
+  author: PostAuthor;
+  can_delete: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export function fetchPosts(params?: {
+  cursor?: string | null;
+  limit?: number;
+  category?: string;
+  q?: string;
+  saved_only?: boolean;
+}): Promise<{ items: CommunityPost[]; next_cursor: string | null; has_more: boolean }> {
+  const qs = new URLSearchParams();
+  if (params?.cursor) qs.set("cursor", params.cursor);
+  if (params?.limit) qs.set("limit", String(params.limit));
+  if (params?.category && params.category !== "all") qs.set("category", params.category);
+  if (params?.q && params.q.trim()) qs.set("q", params.q.trim());
+  if (params?.saved_only) qs.set("saved_only", "true");
+  return jsonRequest(`/api/posts${qs.toString() ? `?${qs.toString()}` : ""}`);
+}
+
+export function createPost(payload: {
+  title: string;
+  content: string;
+  category: PostCategory;
+  visibility?: "public" | "unlisted" | "private";
+  dataset_id?: string | null;
+  tags?: string[];
+}): Promise<CommunityPost> {
+  return jsonRequest<CommunityPost>("/api/posts", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function fetchPostDetail(postId: string, incrementView = true): Promise<CommunityPost> {
+  return jsonRequest<CommunityPost>(
+    `/api/posts/${encodeURIComponent(postId)}?increment_view=${incrementView ? "true" : "false"}`,
+  );
+}
+
+export function deletePost(postId: string): Promise<{ ok: boolean; id: string }> {
+  return jsonRequest(`/api/posts/${encodeURIComponent(postId)}`, { method: "DELETE" });
+}
+
+export function likePost(postId: string): Promise<{ ok: boolean; id: string; liked: boolean; likes_count: number }> {
+  return jsonRequest(`/api/posts/${encodeURIComponent(postId)}/like`, { method: "POST" });
+}
+
+export function unlikePost(postId: string): Promise<{ ok: boolean; id: string; liked: boolean; likes_count: number }> {
+  return jsonRequest(`/api/posts/${encodeURIComponent(postId)}/like`, { method: "DELETE" });
+}
+
+export function savePost(postId: string): Promise<{ ok: boolean; id: string; saved: boolean; saves_count: number }> {
+  return jsonRequest(`/api/posts/${encodeURIComponent(postId)}/save`, { method: "POST" });
+}
+
+export function unsavePost(postId: string): Promise<{ ok: boolean; id: string; saved: boolean; saves_count: number }> {
+  return jsonRequest(`/api/posts/${encodeURIComponent(postId)}/save`, { method: "DELETE" });
+}
+
+export function createPostComment(
+  postId: string,
+  payload: { content: string; parent_id?: string | null },
+): Promise<{ comment: PostComment; comments_count: number }> {
+  return jsonRequest(`/api/posts/${encodeURIComponent(postId)}/comments`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function deletePostComment(
+  postId: string,
+  commentId: string,
+): Promise<{ ok: boolean; id: string; comments_count: number }> {
+  return jsonRequest(
+    `/api/posts/${encodeURIComponent(postId)}/comments/${encodeURIComponent(commentId)}`,
+    { method: "DELETE" },
+  );
+}
+
 export function registerAccount(payload: {
   username: string;
   email: string;

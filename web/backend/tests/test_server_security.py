@@ -590,6 +590,112 @@ class TestBackendSecurityAndDb(unittest.TestCase):
         self.assertEqual(final["result"]["report"]["images_found"], 2)
         self.assertEqual(final["result"]["report"]["duplicate_groups"], 1)
 
+    def test_community_posts_comments_likes_saves_stars_and_events(self):
+        tok1, u1 = server._auth_repo.register(
+            username="comauthor", email="com1@example.com", password="Password123!", display_name="Author"
+        )
+        tok2, u2 = server._auth_repo.register(
+            username="comreader", email="com2@example.com", password="Password123!", display_name="Reader"
+        )
+        h1 = {"Authorization": f"Bearer {tok1}"}
+        h2 = {"Authorization": f"Bearer {tok2}"}
+
+        with server._connect_db() as con:
+            con.execute(
+                """
+                INSERT INTO datasets (id, title, description, author, owner_id, visibility)
+                VALUES ('ds-com-pub', 'Traffic Public', 'desc', 'comauthor', ?, 'public'),
+                       ('ds-com-priv', 'Secret DS', 'priv', 'comauthor', ?, 'private')
+                """,
+                (u1.id, u1.id),
+            )
+            con.commit()
+
+        # Dataset stars (idempotent) + events (guest view allowed on public, blocked on private)
+        r_star = self.client.post("/api/datasets/ds-com-pub/star", headers=h2)
+        self.assertEqual(r_star.status_code, 200)
+        self.assertEqual(r_star.json()["stars_count"], 1)
+        self.assertEqual(self.client.post("/api/datasets/ds-com-pub/star", headers=h2).json()["stars_count"], 1)
+        feed_u2 = self.client.get("/api/community/datasets", headers=h2).json()["items"]
+        self.assertTrue(next(x for x in feed_u2 if x["id"] == "ds-com-pub")["starred"])
+
+        self.assertEqual(
+            self.client.post("/api/datasets/ds-com-pub/events", json={"event_type": "view", "source": "community"}).status_code,
+            201,
+        )
+        ev_dl = self.client.post(
+            "/api/datasets/ds-com-pub/events",
+            headers=h2,
+            json={"event_type": "download", "source": "community"},
+        )
+        self.assertEqual(ev_dl.status_code, 201)
+        self.assertEqual(ev_dl.json()["counts"]["views"], 1)
+        self.assertEqual(ev_dl.json()["counts"]["downloads"], 1)
+        self.assertEqual(
+            self.client.post("/api/datasets/ds-com-priv/events", headers=h2, json={"event_type": "view"}).status_code,
+            404,
+        )
+        self.assertEqual(self.client.delete("/api/datasets/ds-com-pub/star", headers=h2).json()["stars_count"], 0)
+
+        # User2 cannot attach user1's private dataset to a post.
+        self.assertEqual(
+            self.client.post(
+                "/api/posts",
+                headers=h2,
+                json={"title": "Bad link", "content": "Nope", "category": "discussion", "dataset_id": "ds-com-priv"},
+            ).status_code,
+            404,
+        )
+
+        # Create post with tags & public dataset
+        r_post = self.client.post(
+            "/api/posts",
+            headers=h1,
+            json={
+                "title": "Kinh nghiệm dọn dataset YOLO",
+                "content": "Luôn chạy dry-run trước khi áp dụng.",
+                "category": "guide",
+                "dataset_id": "ds-com-pub",
+                "tags": ["YOLO", "#dedup", "yolo"],
+            },
+        )
+        self.assertEqual(r_post.status_code, 201)
+        pid = r_post.json()["id"]
+        self.assertEqual(sorted(r_post.json()["tags"]), ["YOLO", "dedup"])
+
+        # Like & save (idempotent) + saved_only filter
+        self.assertEqual(self.client.post(f"/api/posts/{pid}/like", headers=h2).json()["likes_count"], 1)
+        self.assertEqual(self.client.post(f"/api/posts/{pid}/like", headers=h2).json()["likes_count"], 1)
+        self.assertEqual(self.client.post(f"/api/posts/{pid}/save", headers=h2).json()["saves_count"], 1)
+        saved_list = self.client.get("/api/posts?saved_only=true", headers=h2).json()["items"]
+        self.assertEqual([x["id"] for x in saved_list], [pid])
+        self.assertEqual([x["id"] for x in self.client.get("/api/saved-posts", headers=h2).json()["items"]], [pid])
+
+        # Comment + reply + notification for author + RBAC delete check
+        r_c1 = self.client.post(f"/api/posts/{pid}/comments", headers=h2, json={"content": "Cảm ơn bạn!"})
+        self.assertEqual(r_c1.status_code, 201)
+        cid1 = r_c1.json()["comment"]["id"]
+        self.assertEqual(r_c1.json()["comments_count"], 1)
+        self.assertGreaterEqual(self.client.get("/api/notifications", headers=h1).json()["unread_count"], 1)
+
+        r_c2 = self.client.post(
+            f"/api/posts/{pid}/comments",
+            headers=h1,
+            json={"content": "Không có chi!", "parent_id": cid1},
+        )
+        self.assertEqual(r_c2.status_code, 201)
+        self.assertEqual(r_c2.json()["comments_count"], 2)
+
+        # Reader cannot edit or delete author's post (403)
+        self.assertEqual(self.client.patch(f"/api/posts/{pid}", headers=h2, json={"title": "Hacked"}).status_code, 403)
+        self.assertEqual(self.client.delete(f"/api/posts/{pid}", headers=h2).status_code, 403)
+
+        # Author deletes reader's comment (allowed), updates post, then deletes post (soft delete)
+        self.assertEqual(self.client.delete(f"/api/posts/{pid}/comments/{cid1}", headers=h1).json()["comments_count"], 1)
+        self.assertEqual(self.client.patch(f"/api/posts/{pid}", headers=h1, json={"title": "Tiêu đề mới"}).json()["title"], "Tiêu đề mới")
+        self.assertEqual(self.client.delete(f"/api/posts/{pid}", headers=h1).status_code, 200)
+        self.assertEqual(self.client.get(f"/api/posts/{pid}", headers=h2).status_code, 404)
+
 
 if __name__ == "__main__":
     unittest.main()

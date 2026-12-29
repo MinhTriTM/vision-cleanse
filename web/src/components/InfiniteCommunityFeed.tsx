@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Loader2, RefreshCw } from "lucide-react";
-import { fetchCommunityDatasets } from "../api";
+import { fetchCommunityDatasets, recordDatasetEvent, starDataset, unstarDataset } from "../api";
 import type { DatasetCardData } from "../types";
 import DatasetCard from "./DatasetCard";
 
@@ -96,6 +96,34 @@ export default function InfiniteCommunityFeed({
     );
   }
 
+  const handleToggleStar = async (ds: DatasetCardData) => {
+    if (readOnly) {
+      onRequireAuth?.();
+      return;
+    }
+    const nextStarred = !ds.starred;
+    const prevStars = ds.stars;
+    setItems((prev) =>
+      prev.map((it) =>
+        it.id === ds.id
+          ? { ...it, starred: nextStarred, stars: Math.max(0, it.stars + (nextStarred ? 1 : -1)) }
+          : it,
+      ),
+    );
+    try {
+      const res = nextStarred ? await starDataset(ds.id) : await unstarDataset(ds.id);
+      setItems((prev) =>
+        prev.map((it) =>
+          it.id === ds.id ? { ...it, starred: res.starred, stars: res.stars_count } : it,
+        ),
+      );
+    } catch {
+      setItems((prev) =>
+        prev.map((it) => (it.id === ds.id ? { ...it, starred: !nextStarred, stars: prevStars } : it)),
+      );
+    }
+  };
+
   return (
     <div className="space-y-6">
       <div className="grid gap-5 md:grid-cols-2 xl:grid-cols-3">
@@ -104,6 +132,7 @@ export default function InfiniteCommunityFeed({
             key={ds.id}
             dataset={ds}
             saved={savedIds.has(ds.id)}
+            onToggleStar={(item) => void handleToggleStar(item)}
             onToggleSave={(item) => {
               if (readOnly) {
                 onRequireAuth?.();
@@ -112,6 +141,7 @@ export default function InfiniteCommunityFeed({
               onToggleSave?.(item);
             }}
             onViewDetail={(item) => {
+              void recordDatasetEvent(item.id, "view", "community").catch(() => {});
               if (readOnly) {
                 onRequireAuth?.();
                 return;

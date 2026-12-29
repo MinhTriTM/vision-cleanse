@@ -21,6 +21,7 @@ interface DatasetCardProps {
   saved: boolean;
   onToggleSave: (dataset: DatasetCardData) => void;
   onViewDetail: (dataset: DatasetCardData) => void;
+  onToggleStar?: (dataset: DatasetCardData) => void;
   onDownload?: (dataset: DatasetCardData) => void;
   onToggleVisibility?: (dataset: DatasetCardData) => void;
   onShare?: (dataset: DatasetCardData) => void;
@@ -31,6 +32,7 @@ export default function DatasetCard({
   saved,
   onToggleSave,
   onViewDetail,
+  onToggleStar,
   onDownload,
   onToggleVisibility,
   onShare,
@@ -206,10 +208,30 @@ export default function DatasetCard({
             <Download className="h-3.5 w-3.5" />
             {dataset.downloads.toLocaleString("vi-VN")}
           </span>
-          <span className="inline-flex items-center gap-1" title="Lượt thích / sao">
-            <Star className="h-3.5 w-3.5 text-amber-500" />
-            {dataset.stars.toLocaleString("vi-VN")}
-          </span>
+          {onToggleStar ? (
+            <button
+              type="button"
+              onClick={() => onToggleStar(dataset)}
+              title={dataset.starred ? "Bỏ sao" : "Tặng sao"}
+              aria-label={dataset.starred ? "Bỏ sao dataset" : "Tặng sao dataset"}
+              className={`inline-flex items-center gap-1 rounded-lg px-1.5 py-0.5 transition ${
+                dataset.starred
+                  ? "bg-amber-50 font-bold text-amber-600 dark:bg-amber-500/15 dark:text-amber-400"
+                  : "hover:bg-amber-50 hover:text-amber-600 dark:hover:bg-slate-800"
+              }`}
+            >
+              <Star
+                className={`h-3.5 w-3.5 ${dataset.starred ? "text-amber-500" : "text-amber-400"}`}
+                fill={dataset.starred ? "currentColor" : "none"}
+              />
+              {dataset.stars.toLocaleString("vi-VN")}
+            </button>
+          ) : (
+            <span className="inline-flex items-center gap-1" title="Lượt thích / sao">
+              <Star className="h-3.5 w-3.5 text-amber-500" />
+              {dataset.stars.toLocaleString("vi-VN")}
+            </span>
+          )}
           <span className="inline-flex items-center gap-1" title="Notebook / model đang dùng">
             <FileCode2 className="h-3.5 w-3.5" />
             {dataset.notebooks}
