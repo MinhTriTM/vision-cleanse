@@ -43,11 +43,14 @@ import {
   fetchCurrentUser,
   fetchManifest,
   fetchMyDatasets,
+  fetchNotifications,
   fetchSavedDatasets,
   fetchScanHistory,
   fetchUserSettings,
   loadReportFile,
   logoutAccount,
+  markAllNotificationsRead,
+  markNotificationRead,
   removeDatasetBookmark,
   restoreManifest,
   runScan,
@@ -56,6 +59,7 @@ import {
   updateDatasetVisibility,
   updateUserSettings,
   type CleaningPreset,
+  type NotificationItem,
   type ScanHistoryItem,
   type SearchResultResponse,
 } from "./api";
@@ -215,6 +219,8 @@ export default function App() {
     sessionStorage.removeItem(TOKEN_STORAGE_KEY);
     setAuthToken("");
     setAuthUser(null);
+    setNotifications([]);
+    setUnreadNotifCount(0);
     setSection("home");
     if (token) void logoutAccount(token).catch(() => {});
     showToast("Đã đăng xuất.");
@@ -236,6 +242,8 @@ export default function App() {
   const [myDatasetFormat, setMyDatasetFormat] = useState("all");
   const [scanMenuOpen, setScanMenuOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
+  const [notifications, setNotifications] = useState<NotificationItem[]>([]);
+  const [unreadNotifCount, setUnreadNotifCount] = useState(0);
   const [headerSearch, setHeaderSearch] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchResults, setSearchResults] = useState<SearchResultResponse>({
@@ -334,9 +342,21 @@ export default function App() {
       .catch(() => setCleaningPresets([]));
   }, []);
 
+  const refreshNotifications = () => {
+    if (!authUser) return;
+    fetchNotifications()
+      .then((res) => {
+        setNotifications(res.items);
+        setUnreadNotifCount(res.unread_count);
+      })
+      .catch(() => {});
+  };
+
   useEffect(() => {
     if (!authUser) {
       setScanHistory([]);
+      setNotifications([]);
+      setUnreadNotifCount(0);
       return;
     }
     let active = true;
@@ -347,6 +367,13 @@ export default function App() {
       .catch(() => {
         if (active) setScanHistory([]);
       });
+    fetchNotifications()
+      .then((res) => {
+        if (!active) return;
+        setNotifications(res.items);
+        setUnreadNotifCount(res.unread_count);
+      })
+      .catch(() => {});
     fetchSavedDatasets()
       .then((res) => {
         if (active) {
@@ -522,6 +549,7 @@ export default function App() {
           ? `Hoàn tất cách ly: ${jobName}`
           : `Hoàn tất phân tích: ${jobName}`,
       );
+      refreshNotifications();
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       setScanError(msg);
@@ -597,6 +625,7 @@ export default function App() {
         `Đã khôi phục ${res.restored} file${res.errors.length ? ` (${res.errors.length} lỗi)` : ""}!`,
         res.errors.length ? "err" : "ok",
       );
+      if (res.restored > 0) refreshNotifications();
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err), "err");
     }
@@ -2290,64 +2319,109 @@ export default function App() {
             <div className="relative">
               <button
                 type="button"
-                onClick={() => setNotifOpen((v) => !v)}
+                onClick={() => {
+                  const next = !notifOpen;
+                  setNotifOpen(next);
+                  if (next && authUser) refreshNotifications();
+                }}
                 title="Thông báo"
                 aria-label="Thông báo"
                 className="relative rounded-xl p-2 text-slate-600 transition hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
               >
                 <Bell className="h-5 w-5" />
-                {report && (report.label_conflicts > 0 || (report.health?.counts?.total ?? 0) > 0) && (
-                  <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-orange-600 ring-2 ring-white dark:ring-slate-900" />
+                {unreadNotifCount > 0 && (
+                  <span className="absolute right-0.5 top-0.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-orange-600 px-1 text-[10px] font-bold leading-none text-white ring-2 ring-white dark:ring-slate-900">
+                    {unreadNotifCount > 9 ? "9+" : unreadNotifCount}
+                  </span>
                 )}
               </button>
               {notifOpen && (
                 <div className="absolute right-0 top-full z-40 mt-2 w-80 rounded-2xl border border-slate-200 bg-white p-3 shadow-xl dark:border-slate-700 dark:bg-slate-900">
-                  <div className="mb-2 flex items-center justify-between px-1">
-                    <span className="text-sm font-bold text-slate-800 dark:text-slate-100">Thông báo</span>
-                    <button
-                      type="button"
-                      onClick={() => setNotifOpen(false)}
-                      className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
-                    >
-                      <X className="h-4 w-4" />
-                    </button>
+                  <div className="mb-2 flex items-center justify-between gap-2 px-1">
+                    <span className="text-sm font-bold text-slate-800 dark:text-slate-100">
+                      Thông báo
+                    </span>
+                    <div className="flex items-center gap-2">
+                      {authUser && unreadNotifCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void markAllNotificationsRead()
+                              .then(() => {
+                                setNotifications((prev) =>
+                                  prev.map((item) => ({ ...item, is_read: true })),
+                                );
+                                setUnreadNotifCount(0);
+                              })
+                              .catch(() => {});
+                          }}
+                          className="text-[11px] font-semibold text-orange-600 hover:text-orange-700 dark:text-orange-400"
+                        >
+                          Đọc hết
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setNotifOpen(false)}
+                        aria-label="Đóng thông báo"
+                        className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                      >
+                        <X className="h-4 w-4" />
+                      </button>
+                    </div>
                   </div>
-                  {!report ? (
+                  {!authUser ? (
                     <p className="rounded-xl bg-slate-50 px-3 py-4 text-center text-xs text-slate-500 dark:bg-slate-800/60 dark:text-slate-400">
-                      Chưa có thông báo mới. Hãy upload hoặc quét dataset để nhận báo cáo.
+                      Đăng nhập để xem thông báo quét và chia sẻ dataset.
+                    </p>
+                  ) : notifications.length === 0 ? (
+                    <p className="rounded-xl bg-slate-50 px-3 py-4 text-center text-xs text-slate-500 dark:bg-slate-800/60 dark:text-slate-400">
+                      Chưa có thông báo mới.
                     </p>
                   ) : (
-                    <div className="space-y-2 text-xs">
-                      <div className="rounded-xl bg-emerald-50 px-3 py-2 text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-300">
-                        Đã quét <b>{report.images_found}</b> ảnh · {report.duplicate_groups} nhóm trùng lặp.
-                      </div>
-                      {report.label_conflicts > 0 && (
+                    <div className="max-h-80 space-y-1.5 overflow-y-auto pr-0.5 text-xs">
+                      {notifications.map((n) => (
                         <button
+                          key={n.id}
                           type="button"
                           onClick={() => {
-                            setSection("dataset");
-                            setTab("conflicts");
+                            if (!n.is_read) {
+                              setNotifications((prev) =>
+                                prev.map((item) =>
+                                  item.id === n.id ? { ...item, is_read: true } : item,
+                                ),
+                              );
+                              setUnreadNotifCount((c) => Math.max(0, c - 1));
+                              void markNotificationRead(n.id).catch(() => {});
+                            }
+                            if (n.target_type === "scan") {
+                              setSection("yourwork");
+                            } else if (n.target_type === "dataset") {
+                              setSection("dataset");
+                              setDatasetView("mine");
+                            }
                             setNotifOpen(false);
                           }}
-                          className="block w-full rounded-xl bg-red-50 px-3 py-2 text-left text-red-800 hover:bg-red-100 dark:bg-red-500/15 dark:text-red-300"
+                          className={`block w-full rounded-xl border px-3 py-2 text-left transition ${
+                            n.is_read
+                              ? "border-slate-100 bg-white text-slate-600 hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-400 dark:hover:bg-slate-800"
+                              : "border-orange-200 bg-orange-50/70 text-slate-800 hover:bg-orange-50 dark:border-orange-500/30 dark:bg-orange-500/10 dark:text-slate-100"
+                          }`}
                         >
-                          Phát hiện <b>{report.label_conflicts}</b> nhóm xung đột nhãn cần rà soát tay.
+                          <div className="flex items-start justify-between gap-2">
+                            <span className="font-semibold">{n.title}</span>
+                            {!n.is_read && (
+                              <span className="mt-1 h-2 w-2 shrink-0 rounded-full bg-orange-600" />
+                            )}
+                          </div>
+                          {n.body && (
+                            <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                              {n.body}
+                            </p>
+                          )}
+                          <p className="mt-1 text-[10px] text-slate-400">{n.created_at}</p>
                         </button>
-                      )}
-                      {(report.health?.counts?.total ?? 0) > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setSection("dataset");
-                            setTab("health");
-                            setNotifOpen(false);
-                          }}
-                          className="block w-full rounded-xl bg-amber-50 px-3 py-2 text-left text-amber-900 hover:bg-amber-100 dark:bg-amber-500/15 dark:text-amber-300"
-                        >
-                          Sức khỏe ảnh: <b>{report.health?.counts?.errors ?? 0}</b> lỗi ·{" "}
-                          <b>{report.health?.counts?.warnings ?? 0}</b> cảnh báo.
-                        </button>
-                      )}
+                      ))}
                     </div>
                   )}
                 </div>

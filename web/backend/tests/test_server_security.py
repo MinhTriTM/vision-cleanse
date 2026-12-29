@@ -408,6 +408,38 @@ class TestBackendSecurityAndDb(unittest.TestCase):
         self.assertEqual(len(body["items"]), 60)
         self.assertLess(elapsed_ms, 2000.0, f"100k gallery query too slow: {elapsed_ms:.1f} ms")
 
+    def test_notifications_created_on_scan_and_mark_read(self):
+        import io
+        from PIL import Image
+
+        tok, _ = server._auth_repo.register(
+            username="ntfuser", email="ntf@example.com", password="Password123!", display_name="Notif"
+        )
+        headers = {"Authorization": f"Bearer {tok}"}
+
+        buf = io.BytesIO()
+        img_buf = io.BytesIO()
+        Image.new("RGB", (64, 64), (10, 140, 90)).save(img_buf, format="PNG")
+        with zipfile.ZipFile(buf, "w") as zf:
+            zf.writestr("ntf_ds/train/a.png", img_buf.getvalue())
+        r_up = self.client.post(
+            "/api/upload-zip",
+            headers=headers,
+            files={"file": ("ntf.zip", buf.getvalue(), "application/zip")},
+        )
+        self.client.post(
+            "/api/scan",
+            headers=headers,
+            json={"root": r_up.json()["root"], "splits": ["train"], "apply": False},
+        )
+        r_list = self.client.get("/api/notifications", headers=headers)
+        self.assertEqual(r_list.status_code, 200)
+        data = r_list.json()
+        self.assertEqual(data["unread_count"], 1)
+        nid = data["items"][0]["id"]
+        self.assertEqual(self.client.patch(f"/api/notifications/{nid}/read", headers=headers).status_code, 200)
+        self.assertEqual(self.client.get("/api/notifications", headers=headers).json()["unread_count"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()

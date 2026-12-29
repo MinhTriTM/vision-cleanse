@@ -1048,6 +1048,95 @@ def api_unsave_dataset(dataset_id: str, request: Request) -> dict[str, Any]:
     return {"ok": True, "id": dataset_id}
 
 
+def _create_notification(
+    *,
+    user_id: str,
+    ntype: str,
+    title: str,
+    body: str = "",
+    target_type: str | None = None,
+    target_id: str | None = None,
+) -> None:
+    """Persist a user notification safely (best-effort helper)."""
+    try:
+        with contextlib.closing(_connect_db()) as con:
+            con.execute(
+                """
+                INSERT INTO notifications (id, user_id, type, title, body, target_type, target_id, is_read)
+                VALUES (?, ?, ?, ?, ?, ?, ?, 0)
+                """,
+                (f"ntf-{secrets.token_hex(6)}", user_id, ntype, title, body, target_type, target_id),
+            )
+            con.commit()
+    except Exception:  # noqa: BLE001
+        pass
+
+
+@app.get("/api/notifications")
+def api_list_notifications(
+    request: Request,
+    limit: int = Query(default=20, ge=1, le=50),
+) -> dict[str, Any]:
+    """Return latest notifications and unread count for the authenticated user."""
+    user = _require_auth(request)
+    with contextlib.closing(_connect_db()) as con:
+        rows = con.execute(
+            """
+            SELECT id, type, title, body, target_type, target_id, is_read, created_at
+            FROM notifications
+            WHERE user_id = ?
+            ORDER BY created_at DESC, rowid DESC
+            LIMIT ?
+            """,
+            (user.id, limit),
+        ).fetchall()
+        unread = int(
+            con.execute(
+                "SELECT COUNT(*) FROM notifications WHERE user_id = ? AND is_read = 0",
+                (user.id,),
+            ).fetchone()[0]
+        )
+    return {
+        "items": [
+            {
+                "id": r["id"],
+                "type": r["type"],
+                "title": r["title"],
+                "body": r["body"],
+                "target_type": r["target_type"],
+                "target_id": r["target_id"],
+                "is_read": bool(r["is_read"]),
+                "created_at": r["created_at"],
+            }
+            for r in rows
+        ],
+        "unread_count": unread,
+    }
+
+
+@app.patch("/api/notifications/{notif_id}/read")
+def api_mark_notification_read(notif_id: str, request: Request) -> dict[str, Any]:
+    user = _require_auth(request)
+    with contextlib.closing(_connect_db()) as con:
+        cur = con.execute(
+            "UPDATE notifications SET is_read = 1 WHERE id = ? AND user_id = ?",
+            (notif_id, user.id),
+        )
+        con.commit()
+    if cur.rowcount == 0:
+        raise HTTPException(status_code=404, detail="Không tìm thấy thông báo.")
+    return {"ok": True, "id": notif_id}
+
+
+@app.post("/api/notifications/read-all")
+def api_mark_all_notifications_read(request: Request) -> dict[str, Any]:
+    user = _require_auth(request)
+    with contextlib.closing(_connect_db()) as con:
+        con.execute("UPDATE notifications SET is_read = 1 WHERE user_id = ? AND is_read = 0", (user.id,))
+        con.commit()
+    return {"ok": True}
+
+
 class DatasetVisibilityRequest(BaseModel):
     visibility: Literal["private", "public"]
 
@@ -1224,6 +1313,14 @@ def api_share_dataset(
             ),
         )
         con.commit()
+    _create_notification(
+        user_id=target["id"],
+        ntype="community",
+        title="Bạn được chia sẻ một dataset",
+        body=f"@{user.username} đã cấp quyền {req.access_level} cho bạn.",
+        target_type="dataset",
+        target_id=dataset_id,
+    )
     return {
         "user_id": target["id"],
         "username": target["username"],
@@ -1702,6 +1799,14 @@ def api_scan(req: ScanRequest, request: Request) -> dict[str, Any]:
                 health=captured["health"],
                 report=report,
             )
+        _create_notification(
+            user_id=user.id,
+            ntype="quarantine" if req.apply else "scan",
+            title=f"{'Đã cách ly' if req.apply else 'Hoàn tất quét'} {root_path.name}",
+            body=f"{decorated['images_found']} ảnh · {decorated['duplicate_groups']} nhóm trùng · {decorated['label_conflicts']} xung đột nhãn",
+            target_type="scan",
+            target_id=scan_id,
+        )
     except Exception:  # noqa: BLE001 - do not discard scan result on logging issue
         pass
 
@@ -2278,6 +2383,15 @@ def api_quarantine_restore(req: ManifestRequest, request: Request) -> dict[str, 
             except Exception:  # noqa: BLE001
                 errors.append(f"Không thể khôi phục tệp: {Path(src_s).name}")
 
+    if restored > 0:
+        _create_notification(
+            user_id=user.id,
+            ntype="quarantine",
+            title="Đã khôi phục quarantine",
+            body=f"Đã hoàn tác {restored} tệp về vị trí gốc.",
+            target_type="scan",
+            target_id=None,
+        )
     return {"restored": restored, "errors": errors}
 
 

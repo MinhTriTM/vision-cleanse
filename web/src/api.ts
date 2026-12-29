@@ -244,6 +244,29 @@ export function updateUserSettings(payload: UserSettingsPayload): Promise<UserSe
   });
 }
 
+export interface NotificationItem {
+  id: string;
+  type: string;
+  title: string;
+  body: string;
+  target_type: string | null;
+  target_id: string | null;
+  is_read: boolean;
+  created_at: string;
+}
+
+export function fetchNotifications(): Promise<{ items: NotificationItem[]; unread_count: number }> {
+  return jsonRequest<{ items: NotificationItem[]; unread_count: number }>("/api/notifications");
+}
+
+export function markNotificationRead(id: string): Promise<{ ok: boolean; id: string }> {
+  return jsonRequest(`/api/notifications/${encodeURIComponent(id)}/read`, { method: "PATCH" });
+}
+
+export function markAllNotificationsRead(): Promise<{ ok: boolean }> {
+  return jsonRequest("/api/notifications/read-all", { method: "POST" });
+}
+
 export function registerAccount(payload: {
   username: string;
   email: string;
