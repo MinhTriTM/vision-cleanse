@@ -152,6 +152,11 @@ def _page(title: str, subtitle: str, svg: str, footer: str) -> str:
     )
 
 
+def _deny_url_fetcher(url, *args, **kwargs):
+    """Block all external/local resource fetches during WeasyPrint rendering."""
+    raise ValueError(f"Blocked external resource fetch in chart rendering: {url}")
+
+
 def _render(outdir: Path, name: str, title: str, subtitle: str,
             svg: str, footer: str) -> str:
     """Render one chart page to ``outdir / name`` (PNG, 1600x900)."""
@@ -166,13 +171,17 @@ def _render(outdir: Path, name: str, title: str, subtitle: str,
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
         pdf = tmp / "chart.pdf"
-        HTML(string=doc).write_pdf(str(pdf))
+        HTML(string=doc, url_fetcher=_deny_url_fetcher).write_pdf(str(pdf))
         try:
             proc = subprocess.run(
                 ["pdftoppm", "-r", "96", "-png", "-singlefile",
                  str(pdf), str(tmp / "chart")],
-                capture_output=True, text=True, check=False,
+                capture_output=True, text=True, check=False, timeout=30,
             )
+        except subprocess.TimeoutExpired as exc:
+            raise ChartsUnavailableError(
+                f"pdftoppm timed out after 30s for {name}"
+            ) from exc
         except FileNotFoundError as exc:
             raise ChartsUnavailableError(
                 "Charts need pdftoppm (poppler-utils) on PATH: "
@@ -614,14 +623,14 @@ def generate_charts(report: dict, records: list[dict], outdir: str | Path) -> di
         make("split_sizes.png", "Images per split", f"{total_images} images",
              _bar_svg(labels, [per_split[s] for s in ordered], [INDIGO, CYAN]),
              _foot_parts([f"Total <b>{total_images} images</b>"] +
-                         [f"{s} <b>{per_split[s]}</b>" for s in ordered]))
+                         [f"{_esc(s)} <b>{per_split[s]}</b>" for s in ordered]))
         if len(per_split) > 1:
             make("split_share.png", "Split share", f"{total_images} images",
                  _donut_svg(ordered, [per_split[s] for s in ordered],
                             [_split_color(s) for s in ordered],
                             total_images, "images"),
                  _foot_parts([f"Total <b>{total_images} images</b>"] +
-                             [f"{s} <b>{100.0 * per_split[s] / total_images:.1f}%</b>"
+                             [f"{_esc(s)} <b>{100.0 * per_split[s] / total_images:.1f}%</b>"
                               for s in ordered]))
         else:
             skip("split_share.png", "only one split scanned")
@@ -734,7 +743,7 @@ def generate_charts(report: dict, records: list[dict], outdir: str | Path) -> di
              _bar_svg([class_name(c) for c, _ in top], [n for _, n in top],
                       [INDIGO, CYAN]),
              _foot_parts([f"Total <b>{len(boxes)} boxes</b>"] +
-                         [f"{label} <b>{n}</b>" for label, n in foot_items]))
+                         [f"{_esc(label)} <b>{n}</b>" for label, n in foot_items]))
         for name, title, values, unit in [
             ("box_width_hist.png", "Box width distribution",
              [b["w"] for b in boxes], "Fraction of image width"),
@@ -838,13 +847,13 @@ def generate_charts(report: dict, records: list[dict], outdir: str | Path) -> di
              f"{len(removals)} removals",
              _bar_svg(ordered, [by_split[s] for s in ordered], [INDIGO, CYAN]),
              _foot_parts([f"Total <b>{len(removals)} removals</b>"] +
-                         [f"{s} <b>{by_split[s]}</b>" for s in ordered]))
+                         [f"{_esc(s)} <b>{by_split[s]}</b>" for s in ordered]))
         by_reason: Counter = Counter(r["reason"] for r in removals)
         make("removals_by_reason.png", "Removals by reason",
              f"{len(removals)} removals",
              _bar_svg(list(by_reason), list(by_reason.values()), [INDIGO, CYAN]),
              _foot_parts([f"Total <b>{len(removals)} removals</b>"] +
-                         [f"{reason} <b>{n}</b>" for reason, n in by_reason.items()]))
+                         [f"{_esc(reason)} <b>{n}</b>" for reason, n in by_reason.items()]))
     else:
         skip("removals_by_split.png", "no removals")
         skip("removals_by_reason.png", "no removals")

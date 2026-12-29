@@ -100,6 +100,58 @@ class TestCoreSecurityAndValidation(unittest.TestCase):
         self.assertEqual(report["images_found"], 1)
         self.assertTrue(report["layout"]["skipped_external_splits"])
 
+    def test_html_report_escapes_untrusted_fields_and_sets_csp(self):
+        from vision_cleanse.html_report import write_html_report
+
+        rep_dir = self.tmp / "html_rep"
+        charts_dir = self.tmp / "custom_charts"
+        charts_dir.mkdir(parents=True)
+        (charts_dir / "safe.png").write_bytes(b"\x89PNG\r\n\x1a\n")
+        fake_report = {
+            "lang": "en",
+            "images_found": '<script>alert(1)</script>',
+            "groups_exact": 0,
+            "groups_near": 0,
+            "to_quarantine": 0,
+            "label_conflicts": 0,
+            "warnings": ['<img src=x onerror=alert(2)>'],
+            "images_unreadable": ['<svg onload=alert(3)>'],
+            "health": {"counts": {"errors": 0, "warnings": 0}, "findings": []},
+            "charts": {
+                "dir": str(charts_dir),
+                "generated": ["safe.png", "../evil.png"],
+            },
+            "groups": [
+                {
+                    "group_id": '" onclick="alert(4)',
+                    "method": 'exact"><script>alert(5)</script>',
+                    "kept": [],
+                    "removed": [],
+                    "conflict": False,
+                }
+            ],
+        }
+        out = write_html_report(rep_dir, fake_report, [])
+        content = out.read_text(encoding="utf-8")
+        self.assertIn("Content-Security-Policy", content)
+        self.assertIn('<html lang="en">', content)
+        self.assertNotIn("<script>alert(1)</script>", content)
+        self.assertNotIn("<img src=x onerror=alert(2)>", content)
+        self.assertIn("&lt;img src=x onerror=alert(2)&gt;", content)
+        self.assertNotIn("<svg onload=alert(3)>", content)
+        self.assertNotIn('onclick="alert(4)', content)
+        self.assertNotIn("<script>alert(5)</script>", content)
+        self.assertIn("safe.png", content)
+        self.assertNotIn("../evil.png", content)
+
+    def test_chart_url_fetcher_blocks_external_and_file_urls(self):
+        from vision_cleanse.charts import _deny_url_fetcher
+
+        with self.assertRaises(ValueError):
+            _deny_url_fetcher("file:///etc/passwd")
+        with self.assertRaises(ValueError):
+            _deny_url_fetcher("https://example.com/pixel.png")
+
 
 if __name__ == "__main__":
     unittest.main()

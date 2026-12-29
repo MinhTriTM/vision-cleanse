@@ -19,7 +19,9 @@ from __future__ import annotations
 import base64
 import html
 import io
+import os
 from pathlib import Path
+from urllib.parse import quote
 
 from PIL import Image
 
@@ -130,8 +132,11 @@ def write_html_report(report_dir: str | Path, report: dict, records: list[dict])
     groups = report.get("groups", [])
 
     parts: list[str] = []
+    report_lang = html.escape(str(report.get("lang") or "vi"))
     parts.append(
-        "<!DOCTYPE html><html lang=\"vi\"><head><meta charset=\"utf-8\">"
+        f'<!DOCTYPE html><html lang="{report_lang}"><head><meta charset="utf-8">'
+        '<meta http-equiv="Content-Security-Policy" '
+        'content="default-src \'none\'; img-src \'self\' data:; style-src \'unsafe-inline\'; script-src \'unsafe-inline\'">'
         "<title>VisionCleanse — kiểm tra nhóm trùng lặp</title>"
         f"<style>{CSS}</style></head><body><main>"
     )
@@ -152,7 +157,7 @@ def write_html_report(report_dir: str | Path, report: dict, records: list[dict])
     ]
     parts.append(
         '<div class="card">' + "".join(
-            f'<span class="stat">{html.escape(str(k))}: <b>{v}</b></span>'
+            f'<span class="stat">{html.escape(str(k))}: <b>{html.escape(str(v))}</b></span>'
             for k, v in stats
         )
     )
@@ -162,23 +167,55 @@ def write_html_report(report_dir: str | Path, report: dict, records: list[dict])
         unknown = ", ".join(map(str, diag.get("unknown_class_ids", []))) or "—"
         parts.append(
             "<p class=\"note\">Chẩn đoán nhãn: "
-            f"{diag.get('label_files', 0)} file, {diag.get('lines_scanned', 0)} dòng, "
-            f"{diag.get('malformed_lines', 0)} dòng sai định dạng, "
-            f"{diag.get('empty_label_files', 0)} file rỗng ({rate_txt}), "
+            f"{html.escape(str(diag.get('label_files', 0)))} file, "
+            f"{html.escape(str(diag.get('lines_scanned', 0)))} dòng, "
+            f"{html.escape(str(diag.get('malformed_lines', 0)))} dòng sai định dạng, "
+            f"{html.escape(str(diag.get('empty_label_files', 0)))} file rỗng ({html.escape(rate_txt)}), "
             f"class id ngoài names: {html.escape(unknown)}.</p>"
+        )
+    warnings = report.get("warnings") or []
+    if warnings:
+        parts.append(
+            '<p class="note"><b>Cảnh báo:</b> '
+            + "; ".join(html.escape(str(w)) for w in warnings[:20])
+            + "</p>"
+        )
+    unreadable = report.get("images_unreadable") or []
+    if unreadable:
+        parts.append(
+            f'<p class="note"><b>Ảnh không đọc được ({len(unreadable)}):</b> '
+            + "; ".join(html.escape(str(u)) for u in unreadable[:20])
+            + "</p>"
         )
     parts.append("</div>")
 
-    charts_dir = report_dir / "charts"
     charts = report.get("charts", {}) or {}
+    custom_charts_dir = charts.get("dir") if isinstance(charts, dict) else None
+    charts_dir = Path(custom_charts_dir) if custom_charts_dir else (report_dir / "charts")
+    charts_dir_resolved = charts_dir.resolve()
     made = charts.get("generated", []) if isinstance(charts, dict) else []
-    shown = [c for c in made if (charts_dir / c).is_file()]
+    shown: list[tuple[str, str]] = []
+    for raw_name in made:
+        name = str(raw_name)
+        if not name or "/" in name or "\\" in name or ".." in name:
+            continue
+        candidate = (charts_dir / name).resolve()
+        try:
+            candidate.relative_to(charts_dir_resolved)
+        except ValueError:
+            continue
+        if candidate.is_file():
+            try:
+                rel_src = os.path.relpath(candidate, report_dir.resolve()).replace("\\", "/")
+            except ValueError:
+                rel_src = f"charts/{name}"
+            shown.append((name, "/".join(quote(part) for part in rel_src.split("/"))))
     if shown:
         parts.append('<div class="card"><h2>Biểu đồ</h2>')
-        for name in shown:
+        for name, href in shown:
             parts.append(
                 f'<figure style="width:360px"><div>'
-                f'<img src="charts/{html.escape(name)}" alt="{html.escape(name)}" loading="lazy">'
+                f'<img src="{html.escape(href, quote=True)}" alt="{html.escape(name)}" loading="lazy">'
                 f"</div><figcaption>{html.escape(name)}</figcaption></figure>"
             )
         parts.append("</div>")
@@ -199,15 +236,17 @@ def write_html_report(report_dir: str | Path, report: dict, records: list[dict])
         conflict = bool(g.get("conflict"))
         members = [str(p) for p in kept] + [str(p) for p in removed]
         search_text = html.escape(" ".join(members + [str(g.get("group_id", ""))])).lower()
+        raw_method = str(g.get("method", ""))
+        method_cls = raw_method if raw_method in ("exact", "near") else "unknown"
         badges = (
-            f'<span class="badge {g.get("method", "")}">{html.escape(str(g.get("method", "")))}</span> '
+            f'<span class="badge {method_cls}">{html.escape(raw_method)}</span> '
         )
         if conflict:
             badges += '<span class="badge conflict">xung đột nhãn — giữ nguyên</span> '
         parts.append(
-            f'<section class="card group" data-method="{html.escape(str(g.get("method", "")))}" '
+            f'<section class="card group" data-method="{html.escape(raw_method)}" '
             f'data-conflict="{"1" if conflict else "0"}" data-text="{search_text}">'
-            f"<h2>Nhóm #{g.get('group_id')} {badges}</h2>"
+            f"<h2>Nhóm #{html.escape(str(g.get('group_id')))} {badges}</h2>"
         )
         shown_members = 0
         for path in kept:
