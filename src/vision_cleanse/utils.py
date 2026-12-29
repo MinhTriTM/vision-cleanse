@@ -104,6 +104,10 @@ def parse_data_yaml(path: str | Path) -> dict:
     return {"names": names, "nc": nc, "split_paths": split_paths, "path": path_base}
 
 
+IMAGE_EXTENSIONS_SAFE = IMAGE_EXTENSIONS
+MAX_LABEL_BYTES = 10 * 1024 * 1024  # 10 MB cap per annotation file
+
+
 def _is_within(path: Path, root_resolved: Path) -> bool:
     """True when ``path`` (symlinks resolved) is ``root`` or below it."""
     try:
@@ -111,6 +115,30 @@ def _is_within(path: Path, root_resolved: Path) -> bool:
     except (OSError, ValueError):
         return False
     return True
+
+
+def read_safe_text(
+    path: Path,
+    *,
+    root_resolved: Path | None = None,
+    max_bytes: int = MAX_LABEL_BYTES,
+) -> str:
+    """Read UTF-8 text safely with optional containment and size cap."""
+    p = Path(path)
+    if root_resolved is not None and not _is_within(p, root_resolved):
+        raise PermissionError(f"path resolves outside root: {p}")
+    size = p.stat().st_size
+    if size > max_bytes:
+        raise ValueError(f"text file exceeds {max_bytes} bytes: {p}")
+    return p.read_text(encoding="utf-8-sig")
+
+
+def _csv_safe(value: object) -> str:
+    """Neutralize spreadsheet formula injection in CSV cells."""
+    text = str(value)
+    if text and text[0] in ("=", "+", "-", "@", "\t", "\r"):
+        return "'" + text
+    return text
 
 
 def detect_layout(root: str | Path, allow_external_splits: bool = False) -> dict:
@@ -179,7 +207,9 @@ def detect_layout(root: str | Path, allow_external_splits: bool = False) -> dict
                 candidates.append(yaml_path.parent / p)
             for cand in candidates:
                 cand = Path(os.path.normpath(cand))
-                if cand.is_dir() and _accept(split, cand):
+                if not _accept(split, cand):
+                    continue
+                if cand.is_dir():
                     split_paths[split] = cand
                     break
     images_dir = root / "images"
@@ -198,15 +228,15 @@ def detect_layout(root: str | Path, allow_external_splits: bool = False) -> dict
         cand = None
         if idir.parent.name == "images":
             cand = idir.parent.parent / "labels" / split
-        if cand is not None and cand.is_dir() and _accept(split, cand):
+        if cand is not None and _accept(split, cand) and cand.is_dir():
             label_dirs[split] = cand
         else:
             root_labels = root / "labels" / split
             label_dirs[split] = (
                 root_labels
-                if root_labels.is_dir()
-                and root_labels != cand
+                if root_labels != cand
                 and _accept(split, root_labels)
+                and root_labels.is_dir()
                 else None
             )
     return {"mode": "yolo", "image_dirs": image_dirs, "label_dirs": label_dirs,
@@ -230,7 +260,12 @@ def _yolo_label_for(image_path: Path, split: str, layout: dict) -> Path:
     return image_path.with_suffix(".txt")
 
 
-def _classes_from_label(label_path: Path | None, names: list[str] | None) -> tuple[tuple, str]:
+def _classes_from_label(
+    label_path: Path | None,
+    names: list[str] | None,
+    *,
+    root_resolved: Path | None = None,
+) -> tuple[tuple, str]:
     """Class ids + display label parsed from a YOLO ``.txt`` file.
 
     Returns ``(classes, display)`` where ``classes`` is the sorted
@@ -243,8 +278,8 @@ def _classes_from_label(label_path: Path | None, names: list[str] | None) -> tup
         return (), ""
     ids: set[int] = set()
     try:
-        lines = Path(label_path).read_text(encoding="utf-8").splitlines()
-    except (OSError, UnicodeDecodeError):
+        lines = read_safe_text(Path(label_path), root_resolved=root_resolved).splitlines()
+    except (OSError, UnicodeDecodeError, PermissionError, ValueError):
         return (), ""
     for ln in lines:
         parts = ln.split()
@@ -282,10 +317,16 @@ def discover(
     the scan -- or, in apply mode, into quarantine.
     """
     root = Path(root)
+    if not root.exists():
+        raise FileNotFoundError(f"Dataset root does not exist: {root}")
+    if not root.is_dir():
+        raise NotADirectoryError(f"Dataset root is not a directory: {root}")
     root_resolved = root.resolve()
+    unique_splits = list(dict.fromkeys(splits))
     layout = detect_layout(root, allow_external_splits=allow_external_splits)
     records: list[dict] = []
     missing: list[str] = []
+    seen_paths: set[Path] = set()
 
     def _inside(path: Path) -> bool:
         if allow_external_splits or _is_within(path, root_resolved):
@@ -295,17 +336,44 @@ def discover(
             "Pass --allow-external-splits to include it."
         )
         return False
+
+    def _safe_label(lp: Path | None) -> Path | None:
+        if lp is None:
+            return None
+        if not allow_external_splits and (lp.exists() or lp.is_symlink()):
+            if not _is_within(lp, root_resolved):
+                layout["warnings"].append(
+                    f"label outside the dataset root skipped: {lp}. "
+                    "Pass --allow-external-splits to include it."
+                )
+                return None
+        return lp
+
+    def _claim(path: Path) -> bool:
+        try:
+            key = path.resolve()
+        except OSError:
+            return False
+        if key in seen_paths:
+            return False
+        seen_paths.add(key)
+        return True
+
     if layout["mode"] == "yolo":
-        for split in splits:
+        for split in unique_splits:
             idir = layout["image_dirs"].get(split)
             if idir is None or not idir.is_dir():
                 missing.append(split)
                 continue
             for path in sorted(idir.rglob("*")):
                 if path.is_file() and path.suffix.lower() in IMAGE_EXTENSIONS \
-                        and _inside(path):
-                    label_path = _yolo_label_for(path, split, layout)
-                    classes, display = _classes_from_label(label_path, layout["names"])
+                        and _inside(path) and _claim(path):
+                    label_path = _safe_label(_yolo_label_for(path, split, layout))
+                    classes, display = _classes_from_label(
+                        label_path,
+                        layout["names"],
+                        root_resolved=None if allow_external_splits else root_resolved,
+                    )
                     records.append(
                         {
                             "path": path,
@@ -317,14 +385,14 @@ def discover(
                         }
                     )
         return records, missing, layout
-    for split in splits:
+    for split in unique_splits:
         split_dir = root / split
         if not split_dir.is_dir() or not _inside(split_dir):
             missing.append(split)
             continue
         for path in sorted(split_dir.rglob("*")):
             if path.is_file() and path.suffix.lower() in IMAGE_EXTENSIONS \
-                    and _inside(path):
+                    and _inside(path) and _claim(path):
                 if path.parent == split_dir:
                     label = ""
                 else:
@@ -335,7 +403,7 @@ def discover(
                         "split": split,
                         "label": label,
                         "classes": (label,) if label else (),
-                        "label_path": path.with_suffix(".txt"),
+                        "label_path": _safe_label(path.with_suffix(".txt")),
                         "rel": _rel_or_str(path, root),
                     }
                 )
@@ -457,11 +525,11 @@ def write_conflict_report(report_dir: str | Path, conflicts: list[dict]) -> Path
         for c in conflicts:
             w.writerow(
                 [
-                    c["group_id"],
-                    c["method"],
-                    ";".join(sorted(c["labels"])),
-                    ";".join(sorted(c["splits"])),
-                    ";".join(c["files"]),
+                    _csv_safe(c["group_id"]),
+                    _csv_safe(c["method"]),
+                    _csv_safe(";".join(sorted(c["labels"]))),
+                    _csv_safe(";".join(sorted(c["splits"]))),
+                    _csv_safe(";".join(c["files"])),
                 ]
             )
     return out

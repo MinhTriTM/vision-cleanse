@@ -158,9 +158,18 @@ def clean(
         only for a trusted dataset that deliberately lives outside
         ``root`` (Ultralytics ``path:`` style).
     """
+    if hash_algo not in ("md5", "sha256"):
+        raise ValueError(f"Unsupported hash_algo: {hash_algo!r} (expected 'md5' or 'sha256')")
+    if near_mode not in ("or", "and"):
+        raise ValueError(f"Unsupported near_mode: {near_mode!r} (expected 'or' or 'and')")
+    if phash_threshold < 0 or dhash_threshold < 0:
+        raise ValueError("Hash thresholds must be >= 0")
+    if min_size < 1:
+        raise ValueError("min_size must be >= 1")
+    unique_splits = list(dict.fromkeys(splits))
     root = Path(root)
     records, missing, layout = utils.discover(
-        root, list(splits), allow_external_splits=allow_external_splits
+        root, unique_splits, allow_external_splits=allow_external_splits
     )
 
     # --- Feature extraction (rings 1 + 2) ---
@@ -202,10 +211,10 @@ def clean(
     conflicts = [r["conflict"] for r in resolved if r["conflict"] is not None]
     removals = [x for r in resolved for x in r["removed"]]
     kept_paths = {str(r["kept"][0]["path"]) for r in resolved}
-    scanned_splits = [s for s in splits if s not in missing]
+    scanned_splits = [s for s in unique_splits if s not in missing]
     health = run_health_checks(
         root, records, resolved, scanned_splits, min_size=min_size, yolo=yolo,
-        layout=layout,
+        layout=layout, allow_external_splits=allow_external_splits,
     )
 
     report: dict = {

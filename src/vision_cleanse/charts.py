@@ -533,14 +533,16 @@ def _load_boxes(records: list[dict]) -> list[dict]:
     "path"}``. Rows that are not ``<int> <float> x4`` inside [0, 1]
     are skipped here (the health checks already flag them).
     """
+    from .utils import read_safe_text
+
     boxes = []
     for rec in records:
         lp = rec.get("label_path")
         if lp is None or not Path(lp).is_file():
             continue
         try:
-            lines = Path(lp).read_text(encoding="utf-8").splitlines()
-        except (OSError, UnicodeDecodeError):
+            lines = read_safe_text(Path(lp)).splitlines()
+        except (OSError, UnicodeDecodeError, PermissionError, ValueError):
             continue
         for ln in lines:
             parts = ln.split()

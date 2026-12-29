@@ -24,6 +24,7 @@ import numpy as np
 from PIL import Image
 
 from .extractors import IMAGE_EXTENSIONS
+from .utils import _is_within, read_safe_text
 
 
 def _size(path: Path) -> int:
@@ -69,11 +70,13 @@ def run_health_checks(
     min_size: int = 32,
     yolo: bool | None = None,
     layout: dict | None = None,
+    allow_external_splits: bool = False,
 ) -> dict:
     """Run all health checks. ``records`` are discover() dicts, some
     carrying extracted features (usable ones have ``md5``);
     ``resolved_groups`` are core.resolve_group() outputs."""
     root = Path(root)
+    root_resolved = None if allow_external_splits else root.resolve()
     findings: list[dict] = []
 
     def add(check: str, severity: str, path, detail: str = "") -> None:
@@ -134,12 +137,18 @@ def run_health_checks(
         diag_unknown_ids: set[int] = set()
         diag_unknown_files = 0
         for lf in label_files:
+            if root_resolved is not None and not _is_within(lf, root_resolved):
+                add("invalid_label", "warning", lf, "label outside dataset root skipped")
+                continue
             if lf not in expected:
                 add("orphan_label", "warning", lf)
                 continue
             try:
-                lines = lf.read_text(encoding="utf-8").splitlines()
-            except (OSError, UnicodeDecodeError):
+                lines = read_safe_text(lf, root_resolved=root_resolved).splitlines()
+            except ValueError:
+                add("invalid_label", "error", lf, "label file exceeds size limit")
+                continue
+            except (OSError, UnicodeDecodeError, PermissionError):
                 add("invalid_label", "error", lf, "unreadable as UTF-8")
                 continue
             content = [ln for ln in lines if ln.strip()]

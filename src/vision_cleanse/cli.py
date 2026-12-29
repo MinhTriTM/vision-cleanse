@@ -91,6 +91,9 @@ def main(argv: list[str] | None = None) -> int:
             charts_dir=charts_dir,
             allow_external_splits=args.allow_external_splits,
         )
+    except (FileNotFoundError, NotADirectoryError, ValueError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 2
     except Exception as exc:
         from .charts import ChartsUnavailableError
 
