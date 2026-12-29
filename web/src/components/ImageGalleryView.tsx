@@ -448,12 +448,18 @@ export default function ImageGalleryView({
                     className="cursor-pointer transition hover:bg-orange-50/50 dark:hover:bg-slate-800/50"
                   >
                     <td className="px-3 py-2">
-                      <GalleryThumb
-                        path={item.path}
-                        alt={item.filename}
-                        size={128}
-                        className="h-9 w-12 rounded-md object-cover"
-                      />
+                      {item.status === "corrupt" ? (
+                        <div className="flex h-9 w-12 items-center justify-center rounded-md bg-rose-50 text-rose-500 dark:bg-rose-500/15">
+                          <ImageOff className="h-4 w-4" />
+                        </div>
+                      ) : (
+                        <GalleryThumb
+                          path={item.path}
+                          alt={item.filename}
+                          size={128}
+                          className="h-9 w-12 rounded-md object-cover"
+                        />
+                      )}
                     </td>
                     <td className="max-w-[260px] truncate px-3 py-2 font-semibold text-slate-800 dark:text-slate-100" title={item.path}>
                       {item.filename}
@@ -748,6 +754,11 @@ export default function ImageGalleryView({
                     className="max-h-[60vh] rounded-xl object-contain"
                   />
                 </div>
+              </div>
+            ) : activeItem.status === "corrupt" ? (
+              <div className="flex flex-col items-center justify-center gap-2 rounded-2xl border border-rose-500/40 bg-slate-900 px-12 py-16 text-rose-400">
+                <ImageOff className="h-12 w-12" />
+                <span className="text-sm font-bold">Tệp ảnh hỏng hoặc không đọc được</span>
               </div>
             ) : (
               <img
