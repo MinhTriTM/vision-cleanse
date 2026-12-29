@@ -7,6 +7,11 @@ interface Props {
   group: DuplicateGroup;
   removalReasons: Record<string, string>;
   onZoom: (src: string, title: string) => void;
+  editable?: boolean;
+  keeperOverride?: string;
+  skippedPaths?: Set<string>;
+  onSelectKeeper?: (groupId: number, path: string) => void;
+  onToggleSkip?: (path: string) => void;
 }
 
 function fileName(path: string): string {
@@ -19,14 +24,18 @@ function ImageTile({
   role,
   reason,
   onZoom,
+  isSkipped = false,
+  actions,
 }: {
   path: string;
   role: "kept" | "removed";
   reason?: string;
   onZoom: (src: string, title: string) => void;
+  isSkipped?: boolean;
+  actions?: React.ReactNode;
 }) {
   const [broken, setBroken] = useState(false);
-  const isKept = role === "kept";
+  const isKept = role === "kept" || isSkipped;
   const src = imageUrl(path);
   const name = fileName(path);
 
@@ -65,10 +74,10 @@ function ImageTile({
         )}
         <span
           className={`absolute left-2 top-2 rounded-full px-2 py-0.5 text-[10px] font-bold tracking-wide text-white shadow-sm ${
-            isKept ? "bg-emerald-600" : "bg-amber-600"
+            isSkipped ? "bg-sky-600" : isKept ? "bg-emerald-600" : "bg-amber-600"
           }`}
         >
-          {isKept ? "GIỮ LẠI" : "QUARANTINE"}
+          {isSkipped ? "GIỮ CẢ" : isKept ? "GIỮ LẠI" : "QUARANTINE"}
         </span>
       </div>
 
@@ -76,7 +85,7 @@ function ImageTile({
         <p className="truncate text-xs font-semibold text-slate-800 dark:text-slate-100" title={name}>
           {name}
         </p>
-        {reason && (
+        {reason && !isSkipped && (
           <p className="line-clamp-2 text-[11px] font-medium text-amber-700 dark:text-amber-400">
             Lý do: {reason}
           </p>
@@ -84,14 +93,36 @@ function ImageTile({
         <p className="mt-auto line-clamp-2 break-all text-[10px] text-slate-500 dark:text-slate-400" title={path}>
           {path}
         </p>
+        {actions && <div className="mt-2 flex flex-wrap gap-1.5 border-t border-slate-100 pt-2 dark:border-slate-800">{actions}</div>}
       </div>
     </div>
   );
 }
 
-export default function DuplicateGroupCard({ group, removalReasons, onZoom }: Props) {
+export default function DuplicateGroupCard({
+  group,
+  removalReasons,
+  onZoom,
+  editable = false,
+  keeperOverride,
+  skippedPaths,
+  onSelectKeeper,
+  onToggleSkip,
+}: Props) {
   const isConflict = group.conflict;
   const isExact = group.method === "exact";
+  const numericGid = typeof group.group_id === "number" ? group.group_id : Number(group.group_id);
+  const canEdit = editable && !isConflict && Number.isFinite(numericGid);
+  const allMembers = [...group.kept, ...group.removed];
+  const displayKept =
+    canEdit && keeperOverride && allMembers.includes(keeperOverride)
+      ? [keeperOverride]
+      : group.kept;
+  const displayRemoved =
+    canEdit && keeperOverride && allMembers.includes(keeperOverride)
+      ? allMembers.filter((p) => p !== keeperOverride)
+      : group.removed;
+  const effectiveRemovedCount = displayRemoved.filter((p) => !skippedPaths?.has(p)).length;
 
   return (
     <div
@@ -127,46 +158,75 @@ export default function DuplicateGroupCard({ group, removalReasons, onZoom }: Pr
           )}
         </div>
         <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
-          {group.kept.length} giữ · {group.removed.length} loại
+          {displayKept.length + (displayRemoved.length - effectiveRemovedCount)} giữ · {effectiveRemovedCount} loại
+          {keeperOverride && canEdit ? " · đã đổi ảnh giữ" : ""}
         </span>
       </div>
 
       <div className="grid gap-5 lg:grid-cols-2">
         <div>
           <p className="mb-2 text-xs font-bold uppercase tracking-wide text-emerald-700 dark:text-emerald-400">
-            Giữ lại ({group.kept.length})
+            Giữ lại ({displayKept.length})
           </p>
           <div className="flex flex-wrap gap-3">
-            {group.kept.slice(0, 12).map((p) => (
+            {displayKept.slice(0, 12).map((p) => (
               <ImageTile key={p} path={p} role="kept" onZoom={onZoom} />
             ))}
           </div>
-          {group.kept.length > 12 && (
+          {displayKept.length > 12 && (
             <p className="mt-2 text-xs font-medium text-slate-500 dark:text-slate-400">
-              +{group.kept.length - 12} ảnh khác trong nhóm (xem đầy đủ trong báo cáo tải về).
+              +{displayKept.length - 12} ảnh khác trong nhóm (xem đầy đủ trong báo cáo tải về).
             </p>
           )}
         </div>
 
-        {group.removed.length > 0 && (
+        {displayRemoved.length > 0 && (
           <div>
             <p className="mb-2 text-xs font-bold uppercase tracking-wide text-amber-700 dark:text-amber-400">
-              Chuyển quarantine ({group.removed.length})
+              Chuyển quarantine ({effectiveRemovedCount}/{displayRemoved.length})
             </p>
             <div className="flex flex-wrap gap-3">
-              {group.removed.slice(0, 12).map((p) => (
-                <ImageTile
-                  key={p}
-                  path={p}
-                  role="removed"
-                  reason={removalReasons[p]}
-                  onZoom={onZoom}
-                />
-              ))}
+              {displayRemoved.slice(0, 12).map((p) => {
+                const isSkipped = Boolean(skippedPaths?.has(p));
+                return (
+                  <ImageTile
+                    key={p}
+                    path={p}
+                    role="removed"
+                    isSkipped={isSkipped}
+                    reason={keeperOverride && canEdit ? "Đã đổi ảnh giữ thủ công" : removalReasons[p]}
+                    onZoom={onZoom}
+                    actions={
+                      canEdit ? (
+                        <>
+                          {onSelectKeeper && (
+                            <button
+                              type="button"
+                              onClick={() => onSelectKeeper(numericGid, p)}
+                              className="flex-1 rounded-lg bg-orange-50 px-2 py-1 text-[10px] font-bold text-orange-700 transition hover:bg-orange-600 hover:text-white dark:bg-orange-500/15 dark:text-orange-300 dark:hover:bg-orange-600 dark:hover:text-white"
+                            >
+                              Chọn giữ
+                            </button>
+                          )}
+                          {onToggleSkip && (
+                            <button
+                              type="button"
+                              onClick={() => onToggleSkip(p)}
+                              className="flex-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[10px] font-semibold text-slate-600 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
+                            >
+                              {isSkipped ? "Cách ly lại" : "Giữ cả"}
+                            </button>
+                          )}
+                        </>
+                      ) : undefined
+                    }
+                  />
+                );
+              })}
             </div>
-            {group.removed.length > 12 && (
+            {displayRemoved.length > 12 && (
               <p className="mt-2 text-xs font-medium text-slate-500 dark:text-slate-400">
-                +{group.removed.length - 12} ảnh khác chờ cách ly.
+                +{displayRemoved.length - 12} ảnh khác chờ cách ly.
               </p>
             )}
           </div>

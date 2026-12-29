@@ -103,6 +103,8 @@ export interface ScanRequest {
   min_size: number;
   yolo: boolean;
   charts: boolean;
+  keeper_overrides?: Record<number, string>;
+  skip_removals?: string[];
 }
 
 export interface ScanResponse {

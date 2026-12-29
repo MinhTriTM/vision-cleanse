@@ -44,6 +44,7 @@ import {
   fetchMyDatasets,
   fetchSavedDatasets,
   fetchScanHistory,
+  fetchUserSettings,
   loadReportFile,
   logoutAccount,
   removeDatasetBookmark,
@@ -52,6 +53,7 @@ import {
   saveDatasetBookmark,
   searchDatasetsAndUsers,
   updateDatasetVisibility,
+  updateUserSettings,
   type CleaningPreset,
   type ScanHistoryItem,
   type SearchResultResponse,
@@ -289,11 +291,13 @@ export default function App() {
   );
   const isScanning = runningJobs.length > 0;
 
-  // Duplicate review filters
+  // Duplicate review filters & HITL decisions
   const [dupMethod, setDupMethod] = useState<"all" | "exact" | "near">("all");
   const [dupConflictOnly, setDupConflictOnly] = useState(false);
   const [dupQuery, setDupQuery] = useState("");
   const [dupPage, setDupPage] = useState(1);
+  const [keeperOverrides, setKeeperOverrides] = useState<Record<number, string>>({});
+  const [skippedRemovals, setSkippedRemovals] = useState<Set<string>>(() => new Set());
   const DUP_PAGE_SIZE = 10;
 
   // Health filter
@@ -354,10 +358,23 @@ export default function App() {
         }
       })
       .catch(() => {});
+    fetchUserSettings()
+      .then((s) => {
+        if (!active) return;
+        setDark(s.theme === "dark");
+        setDefaultLang(s.default_lang);
+        setDefaultDryRun(s.default_dry_run);
+      })
+      .catch(() => {});
     return () => {
       active = false;
     };
   }, [authUser, bgJobs.length]);
+
+  const persistSettings = (next: { theme: "light" | "dark"; default_lang: "vi" | "en" | "zh"; default_dry_run: boolean }) => {
+    if (!authUser) return;
+    void updateUserSettings(next).catch(() => {});
+  };
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -448,10 +465,25 @@ export default function App() {
       const finishedTime = new Date().toLocaleString("vi-VN");
       const reportPath = `${res.report_dir.replace(/\\/g, "/")}/report.json`;
 
-      setReport((cur) => cur ?? res.report);
-      setReportDir((cur) => cur ?? res.report_dir);
-      setCharts((cur) => (cur.length > 0 ? cur : res.charts));
-      if (!report) setDupPage(1);
+      if (payload.apply) {
+        setReport(res.report);
+        setReportDir(res.report_dir);
+        setCharts(res.charts);
+        setKeeperOverrides({});
+        setSkippedRemovals(new Set());
+      } else {
+        setReport((cur) => {
+          if (!cur) {
+            setKeeperOverrides({});
+            setSkippedRemovals(new Set());
+            return res.report;
+          }
+          return cur;
+        });
+        setReportDir((cur) => cur ?? res.report_dir);
+        setCharts((cur) => (cur.length > 0 ? cur : res.charts));
+      }
+      if (!report || payload.apply) setDupPage(1);
       if (res.report.manifest) setManifestPath(res.report.manifest);
 
       setBgJobs((prev) =>
@@ -1249,7 +1281,11 @@ export default function App() {
               <p className="text-sm font-bold text-slate-800 dark:text-slate-100">Giao diện Sáng / Tối</p>
               <button
                 type="button"
-                onClick={() => setDark((d) => !d)}
+                onClick={() => {
+                  const nextDark = !dark;
+                  setDark(nextDark);
+                  persistSettings({ theme: nextDark ? "dark" : "light", default_lang: defaultLang, default_dry_run: defaultDryRun });
+                }}
                 className="inline-flex items-center gap-2 rounded-xl bg-slate-100 px-4 py-2 text-sm font-semibold text-slate-800 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700"
               >
                 {dark ? <Sun className="h-4 w-4 text-amber-500" /> : <Moon className="h-4 w-4 text-orange-500" />}
@@ -1260,7 +1296,11 @@ export default function App() {
               <p className="text-sm font-bold text-slate-800 dark:text-slate-100">Ngôn ngữ mặc định</p>
               <select
                 value={defaultLang}
-                onChange={(e) => handleDefaultLangChange(e.target.value as "vi" | "en" | "zh")}
+                onChange={(e) => {
+                  const nextLang = e.target.value as "vi" | "en" | "zh";
+                  handleDefaultLangChange(nextLang);
+                  persistSettings({ theme: dark ? "dark" : "light", default_lang: nextLang, default_dry_run: defaultDryRun });
+                }}
                 className="rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-800 dark:text-white"
               >
                 <option value="vi">Tiếng Việt</option>
@@ -1273,7 +1313,11 @@ export default function App() {
               <input
                 type="checkbox"
                 checked={defaultDryRun}
-                onChange={(e) => setDefaultDryRun(e.target.checked)}
+                onChange={(e) => {
+                  const nextDry = e.target.checked;
+                  setDefaultDryRun(nextDry);
+                  persistSettings({ theme: dark ? "dark" : "light", default_lang: defaultLang, default_dry_run: nextDry });
+                }}
                 className="h-5 w-5 accent-orange-600"
               />
             </div>
@@ -1587,21 +1631,74 @@ export default function App() {
           "Quét dataset hoặc mở report.json để duyệt và so sánh 2 ảnh cạnh nhau.",
         );
       }
+      const hasCustomDecisions = Object.keys(keeperOverrides).length > 0 || skippedRemovals.size > 0;
+      const effectiveToQuarantine = (report.groups ?? []).reduce((sum, g) => {
+        if (g.conflict) return sum;
+        const gid = typeof g.group_id === "number" ? g.group_id : Number(g.group_id);
+        const allMembers = [...g.kept, ...g.removed];
+        const ovr = Number.isFinite(gid) ? keeperOverrides[gid] : undefined;
+        const rem = ovr && allMembers.includes(ovr) ? allMembers.filter((p) => p !== ovr) : g.removed;
+        return sum + rem.filter((p) => !skippedRemovals.has(p)).length;
+      }, 0);
+
+      const handleSelectKeeper = (gid: number, path: string) => {
+        setKeeperOverrides((prev) => ({ ...prev, [gid]: path }));
+        setSkippedRemovals((prev) => {
+          if (!prev.has(path)) return prev;
+          const next = new Set(prev);
+          next.delete(path);
+          return next;
+        });
+      };
+
+      const handleToggleSkip = (path: string) => {
+        setSkippedRemovals((prev) => {
+          const next = new Set(prev);
+          if (next.has(path)) next.delete(path);
+          else next.add(path);
+          return next;
+        });
+      };
+
       return (
         <div className="space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <h2 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
               Duyệt nhóm trùng lặp
             </h2>
-            {report.dry_run && report.to_quarantine > 0 && lastScanRequest && (
-              <button
-                type="button"
-                onClick={() => setPendingApply({ ...lastScanRequest, apply: true })}
-                className="inline-flex items-center gap-2 rounded-xl bg-orange-600 px-4 py-2 text-sm font-bold text-white shadow-sm transition hover:bg-orange-700"
-              >
-                <Archive className="h-4 w-4" /> Áp dụng Quarantine ({report.to_quarantine} ảnh)
-              </button>
-            )}
+            <div className="flex flex-wrap items-center gap-2">
+              {hasCustomDecisions && report.dry_run && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setKeeperOverrides({});
+                    setSkippedRemovals(new Set());
+                  }}
+                  className="rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                >
+                  Đặt lại lựa chọn
+                </button>
+              )}
+              {report.dry_run && lastScanRequest && (
+                <button
+                  type="button"
+                  disabled={effectiveToQuarantine === 0}
+                  onClick={() =>
+                    setPendingApply({
+                      ...lastScanRequest,
+                      apply: true,
+                      keeper_overrides:
+                        Object.keys(keeperOverrides).length > 0 ? keeperOverrides : undefined,
+                      skip_removals:
+                        skippedRemovals.size > 0 ? Array.from(skippedRemovals) : undefined,
+                    })
+                  }
+                  className="inline-flex items-center gap-2 rounded-xl bg-orange-600 px-4 py-2 text-sm font-bold text-white shadow-sm transition hover:bg-orange-700 disabled:opacity-40"
+                >
+                  <Archive className="h-4 w-4" /> Áp dụng Quarantine ({effectiveToQuarantine} ảnh)
+                </button>
+              )}
+            </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
@@ -1656,14 +1753,22 @@ export default function App() {
             </div>
           ) : (
             <div className="space-y-4">
-              {pagedGroups.map((g) => (
-                <DuplicateGroupCard
-                  key={String(g.group_id)}
-                  group={g}
-                  removalReasons={removalReasons}
-                  onZoom={(src, title) => setZoom({ src, title })}
-                />
-              ))}
+              {pagedGroups.map((g) => {
+                const gid = typeof g.group_id === "number" ? g.group_id : Number(g.group_id);
+                return (
+                  <DuplicateGroupCard
+                    key={String(g.group_id)}
+                    group={g}
+                    removalReasons={removalReasons}
+                    onZoom={(src, title) => setZoom({ src, title })}
+                    editable={report.dry_run && Boolean(lastScanRequest)}
+                    keeperOverride={Number.isFinite(gid) ? keeperOverrides[gid] : undefined}
+                    skippedPaths={skippedRemovals}
+                    onSelectKeeper={handleSelectKeeper}
+                    onToggleSkip={handleToggleSkip}
+                  />
+                );
+              })}
             </div>
           )}
 
@@ -2104,8 +2209,11 @@ export default function App() {
               <div className="hidden items-center gap-1.5 sm:flex">
                 <button
                   type="button"
-                  onClick={() => setSection("profile")}
-                  className="inline-flex items-center gap-2 rounded-full bg-orange-50 py-1 pl-1 pr-3 text-xs font-bold text-orange-700 transition hover:bg-orange-100 dark:bg-orange-500/15 dark:text-orange-300"
+                  onClick={() => {
+                    setViewedUser(null);
+                    setSection("profile");
+                  }}
+                  className="inline-flex items-center gap-2 rounded-full bg-orange-50 py-1 pl-1 pr-3 text-xs font-bold text-orange-700 transition hover:bg-orange-100 dark:bg-orange-500/15 dark:text-orange-300 dark:hover:bg-orange-500/25"
                 >
                   {authUser.avatar_url ? (
                     <img
@@ -2331,6 +2439,7 @@ export default function App() {
                     title={sidebarOpen ? undefined : label}
                     onClick={() => {
                       setSection(id);
+                      if (id === "profile") setViewedUser(null);
                       if (id === "dataset") {
                         setDatasetView("mine");
                       }
@@ -2581,6 +2690,7 @@ export default function App() {
                   type="button"
                   onClick={() => {
                     setSection(id);
+                    if (id === "profile") setViewedUser(null);
                     if (id === "dataset") setDatasetView("mine");
                     setMobileMenuOpen(false);
                   }}

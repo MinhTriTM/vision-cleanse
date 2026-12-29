@@ -227,6 +227,23 @@ export function removeDatasetBookmark(datasetId: string): Promise<{ ok: boolean;
   });
 }
 
+export interface UserSettingsPayload {
+  theme: "light" | "dark";
+  default_lang: "vi" | "en" | "zh";
+  default_dry_run: boolean;
+}
+
+export function fetchUserSettings(): Promise<UserSettingsPayload> {
+  return jsonRequest<UserSettingsPayload>("/api/settings");
+}
+
+export function updateUserSettings(payload: UserSettingsPayload): Promise<UserSettingsPayload> {
+  return jsonRequest<UserSettingsPayload>("/api/settings", {
+    method: "PUT",
+    body: JSON.stringify(payload),
+  });
+}
+
 export function registerAccount(payload: {
   username: string;
   email: string;
