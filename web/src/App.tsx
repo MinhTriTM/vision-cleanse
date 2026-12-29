@@ -1225,17 +1225,17 @@ export default function App() {
               />
             </div>
             {authUser && (
-              <div className="flex items-center justify-between gap-4 pt-1">
-                <div>
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                <div className="min-w-0">
                   <p className="text-sm font-bold text-slate-800 dark:text-slate-100">Tài khoản đang đăng nhập</p>
-                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                  <p className="truncate text-xs text-slate-500 dark:text-slate-400">
                     {authUser.display_name} (@{authUser.username})
                   </p>
                 </div>
                 <button
                   type="button"
                   onClick={handleLogout}
-                  className="inline-flex items-center gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-2 text-xs font-bold text-red-700 transition hover:bg-red-100 dark:border-red-500/30 dark:bg-red-500/15 dark:text-red-300 dark:hover:bg-red-500/25"
+                  className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-xl border border-red-200 bg-red-50 px-4 py-2 text-xs font-bold text-red-700 transition hover:bg-red-100 dark:border-red-500/30 dark:bg-red-500/15 dark:text-red-300 dark:hover:bg-red-500/25"
                 >
                   <LogOut className="h-4 w-4" />
                   Đăng xuất

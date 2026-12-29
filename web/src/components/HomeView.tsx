@@ -163,8 +163,7 @@ export default function HomeView({
                 </span>
               ))}
               {Array.from({ length: 28 }).map((_, idx) => {
-                const isActive =
-                  idx === 21 || (recentCount > 0 && idx >= 28 - Math.min(recentCount, 6));
+                const isActive = recentCount > 0 && idx >= 28 - Math.min(recentCount, 6);
                 return (
                   <span
                     key={idx}
@@ -325,7 +324,7 @@ export default function HomeView({
               {viewSeries.map((v, i) => {
                 const barWidth = isMonthly ? 20 : 42;
                 const cx = 44 + (i * 512) / Math.max(1, viewSeries.length - 1);
-                const h = v > 0 ? Math.max(6, (v / maxViews) * 116) : 4;
+                const h = v > 0 ? Math.max(6, (v / maxViews) * 116) : 1;
                 return (
                   <g key={`bar-${seriesLabels[i]}`}>
                     <rect
@@ -333,8 +332,12 @@ export default function HomeView({
                       y={148 - h}
                       width={barWidth}
                       height={h}
-                      rx="6"
-                      className="fill-amber-300/80 dark:fill-amber-400/50"
+                      rx={v > 0 ? "6" : "1"}
+                      className={
+                        v > 0
+                          ? "fill-amber-300/80 dark:fill-amber-400/50"
+                          : "fill-slate-200 dark:fill-slate-800"
+                      }
                     />
                     <text
                       x={cx}
@@ -463,7 +466,7 @@ export default function HomeView({
                   }`}
                 >
                   {usageSeries.map((v, i) => {
-                    const pct = v > 0 ? Math.max(12, Math.round((v / maxUsers) * 100)) : 5;
+                    const pct = v > 0 ? Math.max(12, Math.round((v / maxUsers) * 100)) : 2;
                     return (
                       <div
                         key={seriesLabels[i]}
@@ -476,7 +479,11 @@ export default function HomeView({
                           }`}
                         >
                           <div
-                            className="w-full rounded-t-lg bg-gradient-to-t from-amber-500 to-orange-300 transition-all duration-500"
+                            className={`w-full transition-all duration-500 ${
+                              v > 0
+                                ? "rounded-t-lg bg-gradient-to-t from-amber-500 to-orange-300"
+                                : "rounded-full bg-slate-200 dark:bg-slate-800"
+                            }`}
                             style={{ height: `${pct}%` }}
                           />
                         </div>
