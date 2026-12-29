@@ -1434,6 +1434,135 @@ def api_get_avatar(filename: str) -> FileResponse:
     return FileResponse(str(target), headers={"X-Content-Type-Options": "nosniff"})
 
 
+THUMB_CACHE_DIR = Path(tempfile.gettempdir()) / "vision_cleanse_thumbs"
+THUMB_BUCKETS = (128, 256, 320, 512)
+THUMB_TTL_SECONDS = 7 * 24 * 3600
+_THUMB_LOCK = threading.Lock()
+
+
+def _thumb_bucket(size: int) -> int:
+    for b in THUMB_BUCKETS:
+        if size <= b:
+            return b
+    return THUMB_BUCKETS[-1]
+
+
+def _index_gallery_items(
+    *,
+    scan_id: str,
+    records: list[dict[str, Any]],
+    resolved: list[dict[str, Any]],
+    health: dict[str, Any],
+    report: dict[str, Any],
+) -> int:
+    """Batch-insert every discovered image into ``scan_gallery_items`` for 100k+ pagination."""
+    removed_info: dict[str, tuple[int, str, str]] = {}
+    conflict_group_by_path: dict[str, int] = {}
+    kept_group_by_path: dict[str, int] = {}
+
+    for g in resolved:
+        gid = int(g["group_id"])
+        if g.get("conflict") is not None:
+            for k in g["kept"]:
+                conflict_group_by_path[str(k["path"])] = gid
+        else:
+            for k in g["kept"]:
+                kept_group_by_path[str(k["path"])] = gid
+            for rm in g["removed"]:
+                removed_info[str(rm["path"])] = (
+                    gid,
+                    str(rm.get("kept_path") or ""),
+                    str(rm.get("reason") or ""),
+                )
+
+    quarantined_map: dict[str, str] = {}
+    if not report.get("dry_run") and report.get("manifest"):
+        mpath = Path(report["manifest"])
+        if mpath.is_file():
+            try:
+                entries = json.loads(mpath.read_text(encoding="utf-8-sig"))
+                if isinstance(entries, list):
+                    for e in entries:
+                        if isinstance(e, dict) and e.get("image") and e.get("quarantined_to"):
+                            quarantined_map[str(e["image"])] = str(e["quarantined_to"])
+            except (OSError, json.JSONDecodeError):
+                pass
+
+    blank_paths: set[str] = set()
+    tiny_paths: set[str] = set()
+    corrupt_paths: set[str] = set()
+    issue_paths: set[str] = set()
+    for f in health.get("findings") or []:
+        fp = str(f.get("path") or "")
+        if not fp:
+            continue
+        chk = str(f.get("check") or "")
+        sev = str(f.get("severity") or "")
+        if chk == "blank":
+            blank_paths.add(fp)
+        elif chk == "tiny":
+            tiny_paths.add(fp)
+        elif chk in ("corrupt", "zero_byte"):
+            corrupt_paths.add(fp)
+        if sev in ("error", "warning"):
+            issue_paths.add(fp)
+
+    rows: list[tuple[Any, ...]] = []
+    for rec in records:
+        orig_path = str(rec["path"])
+        actual_path = quarantined_map.get(orig_path, orig_path)
+        fname = Path(orig_path).name
+        split = str(rec.get("split") or "")
+        label = str(rec.get("label") or "")
+        is_blank = 1 if (rec.get("blank") or orig_path in blank_paths) else 0
+        is_tiny = 1 if orig_path in tiny_paths else 0
+        has_issue = 1 if orig_path in issue_paths else 0
+        width = int(rec.get("width") or 0)
+        height = int(rec.get("height") or 0)
+        size_bytes = int(rec.get("size") or 0)
+
+        group_id: int | None = None
+        kept_path: str | None = None
+        reason = ""
+        if "md5" not in rec or orig_path in corrupt_paths:
+            status = "corrupt"
+            has_issue = 1
+        elif orig_path in conflict_group_by_path:
+            status = "conflict"
+            group_id = conflict_group_by_path[orig_path]
+            has_issue = 1
+        elif orig_path in removed_info:
+            status = "removed"
+            group_id, kept_path, reason = removed_info[orig_path]
+        else:
+            status = "kept"
+            group_id = kept_group_by_path.get(orig_path)
+
+        rows.append((
+            scan_id, actual_path, fname, split, label, status,
+            is_blank, is_tiny, has_issue, width, height, size_bytes,
+            group_id, kept_path, reason,
+        ))
+
+    if not rows:
+        return 0
+    chunk_size = 5000
+    with contextlib.closing(_connect_db()) as con:
+        for i in range(0, len(rows), chunk_size):
+            con.executemany(
+                """
+                INSERT INTO scan_gallery_items (
+                    scan_id, path, filename, split, label, status,
+                    is_blank, is_tiny, has_issue, width, height, size_bytes,
+                    group_id, kept_path, reason
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                rows[i : i + chunk_size],
+            )
+        con.commit()
+    return len(rows)
+
+
 @app.post("/api/scan")
 def api_scan(req: ScanRequest, request: Request) -> dict[str, Any]:
     user = _require_auth(request)
@@ -1504,6 +1633,14 @@ def api_scan(req: ScanRequest, request: Request) -> dict[str, Any]:
             for raw_p in req.skip_removals
         ]
 
+    captured: dict[str, Any] = {}
+
+    def _on_scan_complete(records, resolved, health, final_report):
+        captured["records"] = records
+        captured["resolved"] = resolved
+        captured["health"] = health
+        captured["report"] = final_report
+
     try:
         report = clean(
             root=str(root_path),
@@ -1522,6 +1659,7 @@ def api_scan(req: ScanRequest, request: Request) -> dict[str, Any]:
             charts_dir=charts_dir,
             keeper_overrides=safe_overrides,
             skip_removals=safe_skips,
+            on_complete=_on_scan_complete,
         )
     except (FileNotFoundError, NotADirectoryError, ValueError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -1551,6 +1689,15 @@ def api_scan(req: ScanRequest, request: Request) -> dict[str, Any]:
             report=decorated,
         )
         decorated["scan_id"] = scan_id
+        state_updates["scan_id"] = scan_id
+        if "records" in captured:
+            decorated["gallery_indexed"] = _index_gallery_items(
+                scan_id=scan_id,
+                records=captured["records"],
+                resolved=captured["resolved"],
+                health=captured["health"],
+                report=report,
+            )
     except Exception:  # noqa: BLE001 - do not discard scan result on logging issue
         pass
 
@@ -1803,6 +1950,256 @@ def api_get_image(request: Request, path: str = Query(..., min_length=1)) -> Fil
     if not target.is_file():
         raise HTTPException(status_code=404, detail="Không tìm thấy ảnh.")
     return FileResponse(target, headers={"X-Content-Type-Options": "nosniff"})
+
+
+@app.get("/api/thumb")
+def api_get_thumbnail(
+    request: Request,
+    path: str = Query(..., min_length=1),
+    size: int = Query(default=256, ge=64, le=512),
+) -> Response:
+    """Serve a fast, cached JPEG thumbnail for 100k+ image galleries."""
+    import hashlib
+    from PIL import Image, ImageOps
+    from vision_cleanse.extractors import _open_image_safe, _to_rgb_no_black_alpha
+
+    user = _require_auth(request)
+    target = Path(path)
+    if target.suffix.lower() not in IMAGE_EXTS:
+        raise HTTPException(status_code=400, detail="Định dạng file không phải ảnh.")
+    if not _is_allowed_path(target, user.id, is_admin=(user.role == "admin")):
+        raise HTTPException(status_code=403, detail="Đường dẫn ảnh nằm ngoài phạm vi phiên quét.")
+    if not target.is_file():
+        raise HTTPException(status_code=404, detail="Không tìm thấy ảnh.")
+
+    bucket = _thumb_bucket(size)
+    st = target.stat()
+    etag_src = f"{target.resolve()}|{st.st_mtime_ns}|{st.st_size}|{bucket}"
+    digest = hashlib.sha256(etag_src.encode("utf-8")).hexdigest()[:32]
+    etag = f'"{digest}"'
+    if request.headers.get("if-none-match") == etag:
+        return Response(status_code=304, headers={"ETag": etag})
+
+    THUMB_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    cached_file = THUMB_CACHE_DIR / f"{digest}.jpg"
+    if not cached_file.is_file():
+        try:
+            with _open_image_safe(target) as im:
+                if im.format == "JPEG":
+                    im.draft("RGB", (bucket * 2, bucket * 2))
+                im = ImageOps.exif_transpose(im)
+                rgb = _to_rgb_no_black_alpha(im)
+                rgb.thumbnail((bucket, bucket), Image.Resampling.BILINEAR)
+                tmp_path = THUMB_CACHE_DIR / f"{digest}.{uuid.uuid4().hex[:6]}.tmp"
+                with _THUMB_LOCK:
+                    rgb.save(tmp_path, format="JPEG", quality=78, optimize=True)
+                    os.replace(tmp_path, cached_file)
+        except Exception as exc:  # noqa: BLE001
+            raise HTTPException(status_code=422, detail="Không thể tạo ảnh thu nhỏ.") from exc
+
+    return FileResponse(
+        str(cached_file),
+        media_type="image/jpeg",
+        headers={
+            "ETag": etag,
+            "Cache-Control": "private, max-age=3600",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
+@app.get("/api/gallery")
+def api_gallery(
+    request: Request,
+    scan_id: str | None = Query(default=None),
+    category: Literal["all", "kept", "removed", "conflict", "blank", "tiny", "corrupt", "issue"] = Query(default="all"),
+    split: str = Query(default="all", max_length=64),
+    q: str = Query(default="", max_length=120),
+    sort: Literal["path_asc", "path_desc", "res_desc", "size_desc", "group_asc"] = Query(default="path_asc"),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=60, ge=12, le=120),
+) -> dict[str, Any]:
+    """Server-side indexed pagination for browsing 100k+ images by category."""
+    user = _require_auth(request)
+    is_admin = user.role == "admin"
+    active_scan_id = (scan_id or "").strip() or str(_get_user_state(user.id).get("scan_id") or "")
+
+    with contextlib.closing(_connect_db()) as con:
+        if not active_scan_id:
+            latest = con.execute(
+                "SELECT id FROM scan_history WHERE user_id = ? ORDER BY created_at DESC LIMIT 1",
+                (user.id,),
+            ).fetchone()
+            if latest is None:
+                return {
+                    "scan_id": None,
+                    "items": [],
+                    "total": 0,
+                    "page": 1,
+                    "page_size": page_size,
+                    "total_pages": 1,
+                    "counts": {"all": 0, "kept": 0, "removed": 0, "conflict": 0, "blank": 0, "tiny": 0, "corrupt": 0, "issue": 0},
+                    "splits": [],
+                }
+            active_scan_id = str(latest["id"])
+
+        owner_row = con.execute(
+            "SELECT user_id FROM scan_history WHERE id = ?",
+            (active_scan_id,),
+        ).fetchone()
+        if owner_row is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy phiên quét.")
+        if owner_row["user_id"] != user.id and not is_admin:
+            raise HTTPException(status_code=403, detail="Bạn không có quyền truy cập thư viện ảnh của phiên quét này.")
+
+        counts_row = con.execute(
+            """
+            SELECT
+                COUNT(*) AS c_all,
+                COALESCE(SUM(CASE WHEN status = 'kept' THEN 1 ELSE 0 END), 0) AS c_kept,
+                COALESCE(SUM(CASE WHEN status = 'removed' THEN 1 ELSE 0 END), 0) AS c_removed,
+                COALESCE(SUM(CASE WHEN status = 'conflict' THEN 1 ELSE 0 END), 0) AS c_conflict,
+                COALESCE(SUM(CASE WHEN status = 'corrupt' THEN 1 ELSE 0 END), 0) AS c_corrupt,
+                COALESCE(SUM(CASE WHEN is_blank = 1 THEN 1 ELSE 0 END), 0) AS c_blank,
+                COALESCE(SUM(CASE WHEN is_tiny = 1 THEN 1 ELSE 0 END), 0) AS c_tiny,
+                COALESCE(SUM(CASE WHEN has_issue = 1 THEN 1 ELSE 0 END), 0) AS c_issue
+            FROM scan_gallery_items
+            WHERE scan_id = ?
+            """,
+            (active_scan_id,),
+        ).fetchone()
+        splits_rows = con.execute(
+            "SELECT DISTINCT split FROM scan_gallery_items WHERE scan_id = ? AND split != '' ORDER BY split ASC",
+            (active_scan_id,),
+        ).fetchall()
+
+        where = ["scan_id = ?"]
+        params: list[Any] = [active_scan_id]
+        if category in ("kept", "removed", "conflict", "corrupt"):
+            where.append("status = ?")
+            params.append(category)
+        elif category == "blank":
+            where.append("is_blank = 1")
+        elif category == "tiny":
+            where.append("is_tiny = 1")
+        elif category == "issue":
+            where.append("has_issue = 1")
+
+        if split and split != "all":
+            where.append("split = ?")
+            params.append(split)
+
+        if q.strip():
+            like = f"%{_escape_like(q.strip())}%"
+            where.append("(filename LIKE ? ESCAPE '\\' OR path LIKE ? ESCAPE '\\' OR label LIKE ? ESCAPE '\\')")
+            params.extend([like, like, like])
+
+        where_sql = " AND ".join(where)
+        order_map = {
+            "path_asc": "filename ASC, id ASC",
+            "path_desc": "filename DESC, id DESC",
+            "res_desc": "(width * height) DESC, id ASC",
+            "size_desc": "size_bytes DESC, id ASC",
+            "group_asc": "COALESCE(group_id, 999999999) ASC, id ASC",
+        }
+        order_sql = order_map[sort]
+
+        total = int(con.execute(f"SELECT COUNT(*) FROM scan_gallery_items WHERE {where_sql}", params).fetchone()[0])
+        total_pages = max(1, (total + page_size - 1) // page_size)
+        safe_page = min(page, total_pages)
+        offset = (safe_page - 1) * page_size
+
+        rows = con.execute(
+            f"""
+            SELECT path, filename, split, label, status, is_blank, is_tiny, has_issue,
+                   width, height, size_bytes, group_id, kept_path, reason
+            FROM scan_gallery_items
+            WHERE {where_sql}
+            ORDER BY {order_sql}
+            LIMIT ? OFFSET ?
+            """,
+            [*params, page_size, offset],
+        ).fetchall()
+
+    return {
+        "scan_id": active_scan_id,
+        "items": [
+            {
+                "path": r["path"],
+                "filename": r["filename"],
+                "split": r["split"],
+                "label": r["label"],
+                "status": r["status"],
+                "is_blank": bool(r["is_blank"]),
+                "is_tiny": bool(r["is_tiny"]),
+                "has_issue": bool(r["has_issue"]),
+                "width": int(r["width"]),
+                "height": int(r["height"]),
+                "size_bytes": int(r["size_bytes"]),
+                "group_id": r["group_id"],
+                "kept_path": r["kept_path"],
+                "reason": r["reason"],
+            }
+            for r in rows
+        ],
+        "total": total,
+        "page": safe_page,
+        "page_size": page_size,
+        "total_pages": total_pages,
+        "counts": {
+            "all": int(counts_row["c_all"]),
+            "kept": int(counts_row["c_kept"]),
+            "removed": int(counts_row["c_removed"]),
+            "conflict": int(counts_row["c_conflict"]),
+            "corrupt": int(counts_row["c_corrupt"]),
+            "blank": int(counts_row["c_blank"]),
+            "tiny": int(counts_row["c_tiny"]),
+            "issue": int(counts_row["c_issue"]),
+        },
+        "splits": [str(r["split"]) for r in splits_rows],
+    }
+
+
+@app.get("/api/groups")
+def api_groups(
+    request: Request,
+    method: Literal["all", "exact", "near"] = Query(default="all"),
+    conflict_only: bool = Query(default=False),
+    q: str = Query(default="", max_length=120),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=10, ge=1, le=50),
+) -> dict[str, Any]:
+    """Server-side paginated duplicate groups for datasets with tens of thousands of groups."""
+    user = _require_auth(request)
+    report = _get_user_state(user.id).get("report")
+    if not isinstance(report, dict):
+        return {"items": [], "total": 0, "page": 1, "page_size": page_size, "total_pages": 1}
+
+    groups = report.get("groups") or []
+    needle = q.strip().lower()
+    filtered = []
+    for g in groups:
+        if method != "all" and g.get("method") != method:
+            continue
+        if conflict_only and not g.get("conflict"):
+            continue
+        if needle:
+            hay = " ".join([str(g.get("group_id", "")), *(g.get("kept") or []), *(g.get("removed") or [])]).lower()
+            if needle not in hay:
+                continue
+        filtered.append(g)
+
+    total = len(filtered)
+    total_pages = max(1, (total + page_size - 1) // page_size)
+    safe_page = min(page, total_pages)
+    start = (safe_page - 1) * page_size
+    return {
+        "items": filtered[start : start + page_size],
+        "total": total,
+        "page": safe_page,
+        "page_size": page_size,
+        "total_pages": total_pages,
+    }
 
 
 @app.post("/api/quarantine/manifest")

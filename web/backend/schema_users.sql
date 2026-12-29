@@ -167,6 +167,27 @@ CREATE TABLE IF NOT EXISTS notifications (
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 );
 
+-- 9. Danh mục ảnh được lập chỉ mục cho giao diện Gallery quy mô lớn (100k+ ảnh)
+CREATE TABLE IF NOT EXISTS scan_gallery_items (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    scan_id     TEXT NOT NULL,
+    path        TEXT NOT NULL,
+    filename    TEXT NOT NULL,
+    split       TEXT NOT NULL DEFAULT '',
+    label       TEXT NOT NULL DEFAULT '',
+    status      TEXT NOT NULL CHECK (status IN ('kept', 'removed', 'conflict', 'corrupt')),
+    is_blank    INTEGER NOT NULL DEFAULT 0,
+    is_tiny     INTEGER NOT NULL DEFAULT 0,
+    has_issue   INTEGER NOT NULL DEFAULT 0,
+    width       INTEGER NOT NULL DEFAULT 0,
+    height      INTEGER NOT NULL DEFAULT 0,
+    size_bytes  INTEGER NOT NULL DEFAULT 0,
+    group_id    INTEGER,
+    kept_path   TEXT,
+    reason      TEXT NOT NULL DEFAULT '',
+    FOREIGN KEY (scan_id) REFERENCES scan_history(id) ON DELETE CASCADE
+);
+
 -- Chỉ mục tối ưu truy vấn
 CREATE INDEX IF NOT EXISTS idx_users_role               ON users(role);
 CREATE INDEX IF NOT EXISTS idx_users_status             ON users(status);
@@ -175,6 +196,12 @@ CREATE INDEX IF NOT EXISTS idx_scan_history_user        ON scan_history(user_id,
 CREATE INDEX IF NOT EXISTS idx_scan_findings_scan       ON scan_health_findings(scan_id, severity);
 CREATE INDEX IF NOT EXISTS idx_quarantine_user_status   ON quarantine_entries(user_id, status);
 CREATE INDEX IF NOT EXISTS idx_notifications_user_read  ON notifications(user_id, is_read, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_gallery_scan_status      ON scan_gallery_items(scan_id, status, id);
+CREATE INDEX IF NOT EXISTS idx_gallery_scan_split       ON scan_gallery_items(scan_id, split, status);
+CREATE INDEX IF NOT EXISTS idx_gallery_scan_blank       ON scan_gallery_items(scan_id, is_blank) WHERE is_blank = 1;
+CREATE INDEX IF NOT EXISTS idx_gallery_scan_tiny        ON scan_gallery_items(scan_id, is_tiny) WHERE is_tiny = 1;
+CREATE INDEX IF NOT EXISTS idx_gallery_scan_issue       ON scan_gallery_items(scan_id, has_issue) WHERE has_issue = 1;
+CREATE INDEX IF NOT EXISTS idx_gallery_scan_fname       ON scan_gallery_items(scan_id, filename);
 
 -- Truy vấn mẫu: lấy profile + cài đặt của user đang hoạt động
 -- SELECT u.id, u.username, u.display_name, u.avatar_url, u.bio, u.organization,

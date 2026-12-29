@@ -295,6 +295,119 @@ class TestBackendSecurityAndDb(unittest.TestCase):
         self.assertTrue((ds_root / "train" / "a.png").exists())
         self.assertFalse((ds_root / "test" / "b.png").exists())
 
+    def test_gallery_thumb_etag_and_100k_pagination_speed(self):
+        import io
+        import time
+        from PIL import Image
+
+        tok, u1 = server._auth_repo.register(
+            username="galuser", email="gal@example.com", password="Password123!", display_name="Gallery"
+        )
+        headers = {"Authorization": f"Bearer {tok}"}
+
+        # Create a 2-image dataset, scan, verify /api/thumb + ETag 304 + /api/gallery + /api/groups
+        buf = io.BytesIO()
+        img_buf = io.BytesIO()
+        Image.new("RGB", (640, 480), (220, 90, 30)).save(img_buf, format="JPEG")
+        img_bytes = img_buf.getvalue()
+        with zipfile.ZipFile(buf, "w") as zf:
+            zf.writestr("big/train/a.jpg", img_bytes)
+            zf.writestr("big/val/b.jpg", img_bytes)
+        r_up = self.client.post(
+            "/api/upload-zip",
+            headers=headers,
+            files={"file": ("big.zip", buf.getvalue(), "application/zip")},
+        )
+        ds_root = Path(r_up.json()["root"])
+        r_scan = self.client.post(
+            "/api/scan",
+            headers=headers,
+            json={"root": str(ds_root), "splits": ["train", "val"], "apply": False},
+        )
+        self.assertEqual(r_scan.status_code, 200)
+        scan_id = r_scan.json()["report"]["scan_id"]
+        self.assertEqual(r_scan.json()["report"].get("gallery_indexed"), 2)
+
+        r_gal = self.client.get("/api/gallery", headers=headers, params={"scan_id": scan_id})
+        self.assertEqual(r_gal.status_code, 200)
+        gal = r_gal.json()
+        self.assertEqual(gal["counts"]["all"], 2)
+        self.assertEqual(gal["counts"]["kept"], 1)
+        self.assertEqual(gal["counts"]["removed"], 1)
+
+        # Cached thumbnail + ETag 304
+        first_path = gal["items"][0]["path"]
+        r_th1 = self.client.get("/api/thumb", headers=headers, params={"path": first_path, "size": 256})
+        self.assertEqual(r_th1.status_code, 200)
+        self.assertEqual(r_th1.headers.get("content-type"), "image/jpeg")
+        etag = r_th1.headers.get("etag")
+        self.assertTrue(etag)
+        r_th2 = self.client.get(
+            "/api/thumb",
+            headers={**headers, "If-None-Match": etag},
+            params={"path": first_path, "size": 256},
+        )
+        self.assertEqual(r_th2.status_code, 304)
+
+        # Paginated groups endpoint
+        r_grp = self.client.get("/api/groups", headers=headers, params={"page": 1, "page_size": 10})
+        self.assertEqual(r_grp.status_code, 200)
+        self.assertEqual(r_grp.json()["total"], 1)
+
+        # 100,000-row SQLite pagination scale benchmark (must finish cleanly and fast)
+        big_scan_id = "SCN-DR-20261229-BENCH1"
+        with server._connect_db() as con:
+            con.execute(
+                "INSERT INTO scan_history (id, user_id, dataset_name, root_path, images_found) VALUES (?, ?, 'bench100k', 'x', 100000)",
+                (big_scan_id, u1.id),
+            )
+            batch = [
+                (
+                    big_scan_id,
+                    f"/ds/train/img_{i:06d}.jpg",
+                    f"img_{i:06d}.jpg",
+                    "train" if i % 10 else "val",
+                    "cat" if i % 2 else "dog",
+                    "removed" if i % 5 == 0 else "kept",
+                    1 if i % 200 == 0 else 0,
+                    0,
+                    0,
+                    1280,
+                    720,
+                    150000,
+                    i // 5 if i % 5 == 0 else None,
+                    "/ds/val/keep.jpg" if i % 5 == 0 else None,
+                    "duplicate_in_lower_priority_split" if i % 5 == 0 else "",
+                )
+                for i in range(100_000)
+            ]
+            con.executemany(
+                """
+                INSERT INTO scan_gallery_items (
+                    scan_id, path, filename, split, label, status,
+                    is_blank, is_tiny, has_issue, width, height, size_bytes,
+                    group_id, kept_path, reason
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                batch,
+            )
+            con.commit()
+
+        t0 = time.perf_counter()
+        r_100k = self.client.get(
+            "/api/gallery",
+            headers=headers,
+            params={"scan_id": big_scan_id, "category": "removed", "page": 100, "page_size": 60},
+        )
+        elapsed_ms = (time.perf_counter() - t0) * 1000
+        self.assertEqual(r_100k.status_code, 200)
+        body = r_100k.json()
+        self.assertEqual(body["counts"]["all"], 100_000)
+        self.assertEqual(body["counts"]["removed"], 20_000)
+        self.assertEqual(body["counts"]["kept"], 80_000)
+        self.assertEqual(len(body["items"]), 60)
+        self.assertLess(elapsed_ms, 2000.0, f"100k gallery query too slow: {elapsed_ms:.1f} ms")
+
 
 if __name__ == "__main__":
     unittest.main()

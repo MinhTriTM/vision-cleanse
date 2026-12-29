@@ -163,6 +163,7 @@ def clean(
     allow_external_splits: bool = False,
     keeper_overrides: dict[int, str] | None = None,
     skip_removals: list[str] | set[str] | tuple[str, ...] | None = None,
+    on_complete=None,
 ) -> dict:
     """Run the MVP pipeline over ``root`` and return a report dict.
 
@@ -397,5 +398,8 @@ def clean(
         utils.write_json_report(report_dir, report)
         if conflicts:
             utils.write_conflict_report(report_dir, conflicts)
+
+    if on_complete is not None:
+        on_complete(records, resolved, health, report)
 
     return report

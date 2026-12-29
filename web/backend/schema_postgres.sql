@@ -222,6 +222,28 @@ CREATE TABLE IF NOT EXISTS scan_health_findings (
     created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+CREATE TABLE IF NOT EXISTS scan_gallery_items (
+    id          BIGSERIAL    PRIMARY KEY,
+    scan_id     VARCHAR(64)  NOT NULL REFERENCES scan_history(id) ON DELETE CASCADE,
+    path        TEXT         NOT NULL,
+    filename    VARCHAR(255) NOT NULL,
+    split       VARCHAR(32)  NOT NULL DEFAULT '',
+    label       VARCHAR(255) NOT NULL DEFAULT '',
+    status      VARCHAR(16)  NOT NULL CHECK (status IN ('kept', 'removed', 'conflict', 'corrupt')),
+    is_blank    BOOLEAN      NOT NULL DEFAULT FALSE,
+    is_tiny     BOOLEAN      NOT NULL DEFAULT FALSE,
+    has_issue   BOOLEAN      NOT NULL DEFAULT FALSE,
+    width       INTEGER      NOT NULL DEFAULT 0 CHECK (width >= 0),
+    height      INTEGER      NOT NULL DEFAULT 0 CHECK (height >= 0),
+    size_bytes  BIGINT       NOT NULL DEFAULT 0 CHECK (size_bytes >= 0),
+    group_id    INTEGER,
+    kept_path   TEXT,
+    reason      TEXT         NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_gallery_scan_status ON scan_gallery_items (scan_id, status, id);
+CREATE INDEX IF NOT EXISTS idx_gallery_scan_split  ON scan_gallery_items (scan_id, split, status);
+CREATE INDEX IF NOT EXISTS idx_gallery_scan_fname  ON scan_gallery_items (scan_id, filename);
+
 CREATE TABLE IF NOT EXISTS scan_label_diagnostics (
     scan_id                VARCHAR(64) PRIMARY KEY REFERENCES scan_history(id) ON DELETE CASCADE,
     label_files            INTEGER     NOT NULL DEFAULT 0 CHECK (label_files >= 0),
