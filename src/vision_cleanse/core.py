@@ -43,12 +43,33 @@ def _keeper_key(rec: dict) -> tuple:
     return (_split_rank(rec["split"]), -(w * h), -rec.get("size", 0), str(rec["path"]))
 
 
-def resolve_group(group_id: int, group: dict, records: list[dict]) -> dict:
+def _resolve_safe(path: str | Path) -> Path | None:
+    try:
+        return Path(path).resolve()
+    except OSError:
+        return None
+
+
+def resolve_group(
+    group_id: int,
+    group: dict,
+    records: list[dict],
+    *,
+    keeper_override: str | None = None,
+    skip_removals: set[Path] | None = None,
+) -> dict:
     """Resolve one duplicate group into kept / removed / conflict.
 
     Returns ``{"group_id", "method", "kept", "removed", "conflict"}``
     where ``kept``/``removed`` are record dicts and ``conflict`` is
     a conflict-report row (or ``None``).
+
+    Human-in-the-loop overrides:
+    - ``keeper_override``: path of a member in this group to keep instead
+      of the default priority winner (ignored on conflict groups or if
+      the path is not a member of this group).
+    - ``skip_removals``: set of resolved paths the user chose to keep
+      anyway (not quarantined).
     """
     members = [records[i] for i in group["members"]]
     # Conflict = same (near-)duplicate content annotated differently.
@@ -76,25 +97,48 @@ def resolve_group(group_id: int, group: dict, records: list[dict]) -> dict:
             },
         }
     ordered = sorted(members, key=_keeper_key)
-    kept, removed = ordered[0], ordered[1:]
+    overridden = False
+    if keeper_override:
+        override_res = _resolve_safe(keeper_override)
+        for idx, m in enumerate(ordered):
+            if str(m["path"]) == keeper_override or (
+                override_res is not None and _resolve_safe(m["path"]) == override_res
+            ):
+                ordered = [m] + ordered[:idx] + ordered[idx + 1:]
+                overridden = idx != 0
+                break
+
+    kept_records = [ordered[0]]
+    removed_records: list[dict] = []
+    for m in ordered[1:]:
+        if skip_removals and _resolve_safe(m["path"]) in skip_removals:
+            kept_records.append(m)
+        else:
+            removed_records.append(m)
+
+    keeper = kept_records[0]
     return {
         "group_id": group_id,
         "method": group["method"],
-        "kept": [kept],
+        "kept": kept_records,
         "removed": [
             {
                 "path": str(m["path"]),
                 "split": m["split"],
                 "label": m["label"],
                 "label_path": str(m["label_path"]) if m.get("label_path") else None,
-                "kept_path": str(kept["path"]),
+                "kept_path": str(keeper["path"]),
                 "reason": (
-                    "duplicate_in_lower_priority_split"
-                    if m["split"] != kept["split"]
-                    else "duplicate_within_same_split"
+                    "user_override_duplicate"
+                    if overridden
+                    else (
+                        "duplicate_in_lower_priority_split"
+                        if m["split"] != keeper["split"]
+                        else "duplicate_within_same_split"
+                    )
                 ),
             }
-            for m in removed
+            for m in removed_records
         ],
         "conflict": None,
     }
@@ -117,6 +161,8 @@ def clean(
     yolo: bool | None = None,
     charts_dir: str | Path | None = None,
     allow_external_splits: bool = False,
+    keeper_overrides: dict[int, str] | None = None,
+    skip_removals: list[str] | set[str] | tuple[str, ...] | None = None,
 ) -> dict:
     """Run the MVP pipeline over ``root`` and return a report dict.
 
@@ -201,10 +247,23 @@ def clean(
         elif feats is not None:
             rec.update(feats)
 
+    overrides = keeper_overrides or {}
+    skip_set = {
+        r for p in (skip_removals or ()) if (r := _resolve_safe(p)) is not None
+    }
     usable = [r for r in records if "md5" in r]
     groups = group_duplicates(usable, phash_threshold, dhash_threshold, near_mode)
     # group_duplicates indexes into ``usable``; resolve against it.
-    resolved = [resolve_group(i, g, usable) for i, g in enumerate(groups)]
+    resolved = [
+        resolve_group(
+            i,
+            g,
+            usable,
+            keeper_override=overrides.get(i),
+            skip_removals=skip_set or None,
+        )
+        for i, g in enumerate(groups)
+    ]
     # Full member list per group (kept + removed) for the Venn chart:
     # kept entries are full records, removed entries are small dicts.
     duplicate_groups_detail = [

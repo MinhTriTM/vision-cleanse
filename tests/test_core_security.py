@@ -245,6 +245,53 @@ class TestCoreSecurityAndValidation(unittest.TestCase):
         code = cli_main([str(self.root), "--splits", "train", "--report-dir", str(self.tmp / "rep_ci"), "--fail-on-issues"])
         self.assertEqual(code, 1)
 
+    def test_keeper_override_and_skip_removals(self):
+        (self.root / "images" / "test").mkdir(parents=True)
+        train_img = self.root / "images" / "train" / "a.jpg"
+        test_img = self.root / "images" / "test" / "a_test.jpg"
+        shutil.copy(train_img, test_img)
+
+        # Override keeper to train_img (normally test_img wins)
+        rep = clean(
+            self.root,
+            splits=("train", "test"),
+            dry_run=False,
+            quarantine_dir=self.tmp / "q_ovr",
+            report_dir=None,
+            keeper_overrides={0: str(train_img)},
+        )
+        self.assertTrue(train_img.exists())
+        self.assertFalse(test_img.exists())
+        self.assertEqual(rep["removals"][0]["reason"], "user_override_duplicate")
+
+        # Restore and test skip_removals (keep both)
+        shutil.copy(train_img, test_img)
+        rep_skip = clean(
+            self.root,
+            splits=("train", "test"),
+            dry_run=False,
+            quarantine_dir=self.tmp / "q_skip",
+            report_dir=None,
+            skip_removals=[str(train_img)],
+        )
+        self.assertEqual(rep_skip["to_quarantine"], 0)
+        self.assertTrue(train_img.exists())
+        self.assertTrue(test_img.exists())
+
+    def test_keeper_override_ignored_for_non_member_and_conflict(self):
+        (self.root / "images" / "train" / "b.jpg").write_bytes(b"not-a-member")
+        other_img = self.root / "images" / "train" / "dup.jpg"
+        shutil.copy(self.root / "images" / "train" / "a.jpg", other_img)
+        # Non-member path is ignored safely
+        rep = clean(
+            self.root,
+            splits=("train",),
+            dry_run=True,
+            report_dir=None,
+            keeper_overrides={0: str(self.tmp / "outside.jpg")},
+        )
+        self.assertEqual(rep["to_quarantine"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()
