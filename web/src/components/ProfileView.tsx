@@ -37,6 +37,8 @@ const PRESET_AVATARS = [
 
 interface ProfileViewProps {
   user: AuthUser;
+  readOnly?: boolean;
+  onBackToOwnProfile?: () => void;
   report: CleanReport | null;
   recentCount: number;
   savedCount: number;
@@ -68,6 +70,8 @@ function achievementIcon(name: string) {
 
 export default function ProfileView({
   user,
+  readOnly = false,
+  onBackToOwnProfile,
   report,
   recentCount,
   savedCount,
@@ -112,7 +116,7 @@ export default function ProfileView({
       .catch((err) => {
         if (!active) return;
         setFeedback({
-          msg: err instanceof Error ? err.message : "Không tải được hồ sơ từ SQLite.",
+          msg: err instanceof Error ? err.message : "Không tải được hồ sơ.",
           kind: "err",
         });
       })
@@ -222,14 +226,16 @@ export default function ProfileView({
         <div className="relative mx-auto w-56 lg:mx-0 lg:w-64">
           <button
             type="button"
+            disabled={readOnly}
             onClick={() => {
+              if (readOnly) return;
               setSelectedPreset(avatarUrl);
               setAvatarError("");
               setAvatarModalOpen(true);
             }}
-            title="Chỉnh ảnh đại diện"
-            aria-label="Chỉnh ảnh đại diện"
-            className="group relative flex aspect-square w-full items-center justify-center overflow-hidden rounded-full border-4 border-orange-200 bg-gradient-to-br from-orange-500 via-orange-400 to-amber-200 text-6xl font-black text-white shadow-lg transition hover:border-orange-400 dark:border-orange-500/40"
+            title={readOnly ? displayName : "Chỉnh ảnh đại diện"}
+            aria-label={readOnly ? displayName : "Chỉnh ảnh đại diện"}
+            className="group relative flex aspect-square w-full items-center justify-center overflow-hidden rounded-full border-4 border-orange-200 bg-gradient-to-br from-orange-500 via-orange-400 to-amber-200 text-6xl font-black text-white shadow-lg transition hover:border-orange-400 disabled:cursor-default disabled:hover:border-orange-200 dark:border-orange-500/40"
           >
             {loading ? (
               <Loader2 className="h-12 w-12 animate-spin" />
@@ -242,24 +248,28 @@ export default function ProfileView({
             ) : (
               initials
             )}
-            <span className="absolute inset-0 flex flex-col items-center justify-center gap-1 bg-slate-950/45 text-xs font-bold text-white opacity-0 transition group-hover:opacity-100">
-              <Camera className="h-6 w-6" />
-              Đổi ảnh
-            </span>
+            {!readOnly && (
+              <span className="absolute inset-0 flex flex-col items-center justify-center gap-1 bg-slate-950/45 text-xs font-bold text-white opacity-0 transition group-hover:opacity-100">
+                <Camera className="h-6 w-6" />
+                Đổi ảnh
+              </span>
+            )}
           </button>
-          <button
-            type="button"
-            onClick={() => {
-              setSelectedPreset(avatarUrl);
-              setAvatarError("");
-              setAvatarModalOpen(true);
-            }}
-            title="Chỉnh ảnh đại diện"
-            aria-label="Chỉnh ảnh đại diện"
-            className="absolute bottom-4 right-2 flex h-11 w-11 items-center justify-center overflow-hidden rounded-full border-2 border-orange-200 bg-white text-orange-600 shadow-md transition hover:scale-105 hover:border-orange-400 dark:border-slate-800 dark:bg-slate-900 dark:text-orange-400"
-          >
-            <Camera className="h-5 w-5" />
-          </button>
+          {!readOnly && (
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedPreset(avatarUrl);
+                setAvatarError("");
+                setAvatarModalOpen(true);
+              }}
+              title="Chỉnh ảnh đại diện"
+              aria-label="Chỉnh ảnh đại diện"
+              className="absolute bottom-4 right-2 flex h-11 w-11 items-center justify-center overflow-hidden rounded-full border-2 border-orange-200 bg-white text-orange-600 shadow-md transition hover:scale-105 hover:border-orange-400 dark:border-slate-800 dark:bg-slate-900 dark:text-orange-400"
+            >
+              <Camera className="h-5 w-5" />
+            </button>
+          )}
         </div>
 
         <div>
@@ -313,7 +323,7 @@ export default function ProfileView({
                 className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-orange-600 py-1.5 text-xs font-bold text-white hover:bg-orange-700 disabled:opacity-50"
               >
                 {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                {saving ? "Đang lưu..." : "Lưu vào DB"}
+                {saving ? "Đang lưu..." : "Lưu thay đổi"}
               </button>
             </div>
           </div>
@@ -322,13 +332,25 @@ export default function ProfileView({
             <p className="text-sm leading-relaxed text-slate-700 dark:text-slate-300">
               {bio || "Chưa có giới thiệu ngắn."}
             </p>
-            <button
-              type="button"
-              onClick={() => setEditing(true)}
-              className="w-full rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-800 shadow-xs transition hover:border-orange-300 hover:bg-orange-50 hover:text-orange-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:hover:bg-slate-800"
-            >
-              Chỉnh sửa hồ sơ
-            </button>
+            {readOnly ? (
+              onBackToOwnProfile && (
+                <button
+                  type="button"
+                  onClick={onBackToOwnProfile}
+                  className="w-full rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-800 shadow-xs transition hover:border-orange-300 hover:bg-orange-50 hover:text-orange-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:hover:bg-slate-800"
+                >
+                  ← Quay về hồ sơ của bạn
+                </button>
+              )
+            ) : (
+              <button
+                type="button"
+                onClick={() => setEditing(true)}
+                className="w-full rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-800 shadow-xs transition hover:border-orange-300 hover:bg-orange-50 hover:text-orange-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:hover:bg-slate-800"
+              >
+                Chỉnh sửa hồ sơ
+              </button>
+            )}
           </>
         )}
 

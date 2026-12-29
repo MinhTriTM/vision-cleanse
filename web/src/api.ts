@@ -186,6 +186,47 @@ export function fetchScanHistory(): Promise<{ items: ScanHistoryItem[] }> {
   return jsonRequest<{ items: ScanHistoryItem[] }>("/api/scans/history");
 }
 
+export interface CleaningPreset {
+  id: string;
+  title: string;
+  tag: string;
+  phash_threshold: number;
+  dhash_threshold: number;
+  near_mode: "or" | "and";
+  hash_algo: "md5" | "sha256";
+  min_size: number;
+  yolo: boolean;
+  charts: boolean;
+}
+
+export function fetchCleaningPresets(): Promise<{ items: CleaningPreset[] }> {
+  return jsonRequest<{ items: CleaningPreset[] }>("/api/presets");
+}
+
+export interface SavedDatasetItem {
+  id: string;
+  title: string;
+  subtitle: string;
+  reportPath?: string;
+  savedAt?: string;
+}
+
+export function fetchSavedDatasets(): Promise<{ items: SavedDatasetItem[] }> {
+  return jsonRequest<{ items: SavedDatasetItem[] }>("/api/saved-datasets");
+}
+
+export function saveDatasetBookmark(datasetId: string): Promise<{ ok: boolean; id: string }> {
+  return jsonRequest(`/api/saved-datasets/${encodeURIComponent(datasetId)}`, {
+    method: "POST",
+  });
+}
+
+export function removeDatasetBookmark(datasetId: string): Promise<{ ok: boolean; id: string }> {
+  return jsonRequest(`/api/saved-datasets/${encodeURIComponent(datasetId)}`, {
+    method: "DELETE",
+  });
+}
+
 export function registerAccount(payload: {
   username: string;
   email: string;

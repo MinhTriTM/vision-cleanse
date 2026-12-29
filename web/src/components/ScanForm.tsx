@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   AlertCircle,
   Bookmark,
@@ -19,7 +19,7 @@ import {
   UploadCloud,
   Zap,
 } from "lucide-react";
-import { uploadCocoJson, uploadDatasetZip } from "../api";
+import { uploadCocoJson, uploadDatasetZip, type CleaningPreset } from "../api";
 import type { ScanRequest, ScanSource } from "../types";
 
 export interface SavedDatasetOption {
@@ -36,6 +36,7 @@ interface Props {
   error: string;
   defaultReportDir: string;
   defaultLang?: "vi" | "en" | "zh";
+  appliedPreset?: CleaningPreset | null;
   source: ScanSource;
   savedItems: SavedDatasetOption[];
   onSourceChange: (source: ScanSource) => void;
@@ -89,6 +90,7 @@ export default function ScanForm({
   error,
   defaultReportDir,
   defaultLang = "vi",
+  appliedPreset = null,
   source,
   savedItems,
   onSourceChange,
@@ -126,6 +128,18 @@ export default function ScanForm({
   const [minSize, setMinSize] = useState(32);
   const [yolo, setYolo] = useState(false);
   const [charts, setCharts] = useState(false);
+
+  useEffect(() => {
+    if (!appliedPreset) return;
+    setPhash(appliedPreset.phash_threshold);
+    setDhash(appliedPreset.dhash_threshold);
+    setNearMode(appliedPreset.near_mode);
+    setHashAlgo(appliedPreset.hash_algo);
+    setMinSize(appliedPreset.min_size);
+    setYolo(appliedPreset.yolo);
+    setCharts(appliedPreset.charts);
+    setShowAdvanced(true);
+  }, [appliedPreset]);
 
   const selectedSplits = Object.entries(splits)
     .filter(([, on]) => on)

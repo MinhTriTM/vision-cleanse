@@ -38,16 +38,21 @@ import {
 import {
   chartUrl,
   downloadExportFile,
+  fetchCleaningPresets,
   fetchCurrentUser,
   fetchManifest,
   fetchMyDatasets,
+  fetchSavedDatasets,
   fetchScanHistory,
   loadReportFile,
   logoutAccount,
+  removeDatasetBookmark,
   restoreManifest,
   runScan,
+  saveDatasetBookmark,
   searchDatasetsAndUsers,
   updateDatasetVisibility,
+  type CleaningPreset,
   type ScanHistoryItem,
   type SearchResultResponse,
 } from "./api";
@@ -259,6 +264,9 @@ export default function App() {
   const [defaultDryRun, setDefaultDryRun] = useState(true);
   const [lastScanRequest, setLastScanRequest] = useState<ScanRequest | null>(null);
   const [scanHistory, setScanHistory] = useState<ScanHistoryItem[]>([]);
+  const [cleaningPresets, setCleaningPresets] = useState<CleaningPreset[]>([]);
+  const [appliedPreset, setAppliedPreset] = useState<CleaningPreset | null>(null);
+  const [viewedUser, setViewedUser] = useState<AuthUser | null>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const toastTimerRef = useRef<number | null>(null);
   const [recentReports, setRecentReports] = useState<{ path: string; name: string; images: number; time: string }[]>([]);
@@ -314,6 +322,12 @@ export default function App() {
   };
 
   useEffect(() => {
+    fetchCleaningPresets()
+      .then((res) => setCleaningPresets(res.items))
+      .catch(() => setCleaningPresets([]));
+  }, []);
+
+  useEffect(() => {
     if (!authUser) {
       setScanHistory([]);
       return;
@@ -326,6 +340,20 @@ export default function App() {
       .catch(() => {
         if (active) setScanHistory([]);
       });
+    fetchSavedDatasets()
+      .then((res) => {
+        if (active) {
+          setSavedItems(
+            res.items.map((item) => ({
+              id: item.id,
+              title: item.title,
+              subtitle: item.subtitle,
+              reportPath: item.reportPath,
+            })),
+          );
+        }
+      })
+      .catch(() => {});
     return () => {
       active = false;
     };
@@ -726,8 +754,13 @@ export default function App() {
   }, [personalDatasets, myDatasetQuery, myDatasetFormat]);
 
   const toggleSaveCard = (ds: DatasetCardData) => {
-    if (savedItems.some((s) => s.id === ds.id)) {
+    const isSaved = savedItems.some((s) => s.id === ds.id);
+    const isDbDataset = !ds.id.startsWith("current-");
+    if (isSaved) {
       setSavedItems((prev) => prev.filter((s) => s.id !== ds.id));
+      if (isDbDataset) {
+        void removeDatasetBookmark(ds.id).catch(() => {});
+      }
       showToast(`Đã bỏ lưu "${ds.title}"`);
     } else {
       setSavedItems((prev) => [
@@ -739,6 +772,9 @@ export default function App() {
         },
         ...prev,
       ]);
+      if (isDbDataset) {
+        void saveDatasetBookmark(ds.id).catch(() => {});
+      }
       showToast(`Đã lưu "${ds.title}" vào Đã lưu!`);
     }
   };
@@ -914,20 +950,29 @@ export default function App() {
           query={headerSearch}
           results={searchResults}
           onQueryChange={setHeaderSearch}
-          onOpenUser={() => setSection("profile")}
-          onOpenDataset={(title) => {
-            setMyDatasetQuery(title);
-            setSection("dataset");
-            setDatasetView("mine");
+          onOpenUser={(u) => {
+            setViewedUser(
+              u.id === authUser?.id
+                ? null
+                : { id: u.id, username: u.username, display_name: u.display_name, role: u.role, email: "" },
+            );
+            setSection("profile");
+          }}
+          onOpenDataset={() => {
+            setSection("community");
           }}
         />
       );
     }
 
     if (section === "profile" && authUser) {
+      const displayUser = viewedUser ?? authUser;
+      const isReadOnly = viewedUser !== null && viewedUser.id !== authUser.id;
       return (
         <ProfileView
-          user={authUser}
+          user={displayUser}
+          readOnly={isReadOnly}
+          onBackToOwnProfile={() => setViewedUser(null)}
           report={report}
           recentCount={recentReports.length}
           savedCount={savedItems.length}
@@ -1127,11 +1172,14 @@ export default function App() {
     }
 
     if (section === "community") {
-      const presets = [
-        { title: "Preset ảnh thực địa (YOLO)", tag: "Phổ biến" },
-        { title: "Preset cắt frame từ video", tag: "Video" },
-        { title: "Preset dataset y tế / ảnh chụp giống bố cục", tag: "Chặt chẽ" },
-      ];
+      const presets: CleaningPreset[] =
+        cleaningPresets.length > 0
+          ? cleaningPresets
+          : [
+              { id: "fallback-1", title: "Preset ảnh thực địa (YOLO)", tag: "Phổ biến", phash_threshold: 10, dhash_threshold: 10, near_mode: "or", hash_algo: "md5", min_size: 32, yolo: true, charts: false },
+              { id: "fallback-2", title: "Preset cắt frame từ video", tag: "Video", phash_threshold: 6, dhash_threshold: 8, near_mode: "and", hash_algo: "md5", min_size: 32, yolo: false, charts: false },
+              { id: "fallback-3", title: "Preset dataset y tế / ảnh chụp giống bố cục", tag: "Chặt chẽ", phash_threshold: 4, dhash_threshold: 4, near_mode: "and", hash_algo: "sha256", min_size: 64, yolo: true, charts: false },
+            ];
       return (
         <div className="space-y-8">
           <div className="space-y-4">
@@ -1162,20 +1210,25 @@ export default function App() {
             </h3>
             <div className="grid gap-4 md:grid-cols-3">
               {presets.map((p) => (
-                <div key={p.title} className="flex flex-col justify-between rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+                <div key={p.id} className="flex flex-col justify-between rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
                   <div>
                     <span className="inline-block rounded-full bg-orange-50 px-2.5 py-0.5 text-[11px] font-bold text-orange-700 dark:bg-orange-500/15 dark:text-orange-300">
                       {p.tag}
                     </span>
                     <h4 className="mt-3 text-base font-bold text-slate-800 dark:text-slate-100">{p.title}</h4>
+                    <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400">
+                      pHash ≤ {p.phash_threshold} · dHash ≤ {p.dhash_threshold} · {p.near_mode.toUpperCase()} · {p.hash_algo.toUpperCase()}
+                    </p>
                   </div>
                   <button
                     type="button"
                     onClick={() => {
+                      setAppliedPreset({ ...p });
                       setSection("upload");
                       setTab("scan");
+                      showToast(`Đã nạp cấu hình: ${p.title}`);
                     }}
-                    className="mt-4 inline-flex items-center justify-center rounded-xl border border-orange-200 bg-orange-50 px-3 py-2 text-xs font-bold text-orange-700 hover:bg-orange-100 dark:border-orange-500/30 dark:bg-orange-500/10 dark:text-orange-300"
+                    className="mt-4 inline-flex items-center justify-center rounded-xl border border-orange-200 bg-orange-50 px-3 py-2 text-xs font-bold text-orange-700 hover:bg-orange-100 dark:border-orange-500/30 dark:bg-orange-500/10 dark:text-orange-300 dark:hover:bg-orange-500/20"
                   >
                     Thử trong Upload dataset
                   </button>
@@ -1263,7 +1316,12 @@ export default function App() {
                   </div>
                   <button
                     type="button"
-                    onClick={() => setSavedItems((prev) => prev.filter((s) => s.id !== item.id))}
+                    onClick={() => {
+                      setSavedItems((prev) => prev.filter((s) => s.id !== item.id));
+                      if (!item.id.startsWith("current-") && !item.id.includes("\\") && !item.id.includes("/")) {
+                        void removeDatasetBookmark(item.id).catch(() => {});
+                      }
+                    }}
                     className="rounded-xl px-3 py-1.5 text-xs font-semibold text-red-600 hover:bg-red-50 dark:hover:bg-red-500/10"
                   >
                     Bỏ lưu
@@ -1322,6 +1380,7 @@ export default function App() {
           error={scanError}
           defaultReportDir={reportDir ?? ""}
           defaultLang={defaultLang}
+          appliedPreset={appliedPreset}
           source={scanSource}
           savedItems={savedItems}
           onSourceChange={setScanSource}
@@ -1990,9 +2049,7 @@ export default function App() {
                       key={ds.id}
                       type="button"
                       onMouseDown={() => {
-                        setMyDatasetQuery(ds.title);
-                        setSection("dataset");
-                        setDatasetView("mine");
+                        setSection("community");
                         setSearchOpen(false);
                       }}
                       className="flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left text-xs transition hover:bg-orange-50 dark:hover:bg-orange-500/15"
@@ -2018,6 +2075,11 @@ export default function App() {
                       key={u.id}
                       type="button"
                       onMouseDown={() => {
+                        setViewedUser(
+                          u.id === authUser?.id
+                            ? null
+                            : { id: u.id, username: u.username, display_name: u.display_name, role: u.role, email: "" },
+                        );
                         setSection("profile");
                         setSearchOpen(false);
                       }}

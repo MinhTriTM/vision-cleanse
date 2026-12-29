@@ -5,7 +5,7 @@ interface SearchResultsViewProps {
   query: string;
   results: SearchResultResponse;
   onQueryChange: (next: string) => void;
-  onOpenUser: () => void;
+  onOpenUser: (user: SearchResultResponse["users"][number]) => void;
   onOpenDataset: (title: string) => void;
 }
 
@@ -106,7 +106,7 @@ export default function SearchResultsView({
                   </div>
                   <button
                     type="button"
-                    onClick={onOpenUser}
+                    onClick={() => onOpenUser(u)}
                     className="shrink-0 rounded-xl bg-slate-100 px-3 py-1.5 text-xs font-bold text-slate-700 transition hover:bg-orange-600 hover:text-white dark:bg-slate-800 dark:text-slate-200"
                   >
                     Xem
