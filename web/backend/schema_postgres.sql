@@ -316,6 +316,34 @@ CREATE TABLE IF NOT EXISTS post_comments (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+CREATE TABLE IF NOT EXISTS post_media (
+    id         VARCHAR(64) PRIMARY KEY,
+    post_id    VARCHAR(64) NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
+    media_url  TEXT        NOT NULL,
+    caption    TEXT        NOT NULL DEFAULT '',
+    sort_order INTEGER     NOT NULL DEFAULT 0 CHECK (sort_order >= 0)
+);
+
+CREATE TABLE IF NOT EXISTS post_tags (
+    post_id VARCHAR(64) NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
+    tag     VARCHAR(64) NOT NULL,
+    PRIMARY KEY (post_id, tag)
+);
+
+CREATE TABLE IF NOT EXISTS post_likes (
+    user_id    VARCHAR(64) NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    post_id    VARCHAR(64) NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (user_id, post_id)
+);
+
+CREATE TABLE IF NOT EXISTS saved_posts (
+    user_id  VARCHAR(64) NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    post_id  VARCHAR(64) NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
+    saved_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (user_id, post_id)
+);
+
 CREATE TABLE IF NOT EXISTS cleaning_presets (
     id              VARCHAR(64)  PRIMARY KEY,
     author_id       VARCHAR(64)  REFERENCES users(id) ON DELETE SET NULL,
@@ -365,6 +393,57 @@ CREATE TABLE IF NOT EXISTS user_activity_daily (
     PRIMARY KEY (user_id, activity_date)
 );
 
+CREATE TABLE IF NOT EXISTS user_skills (
+    user_id VARCHAR(64) NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    skill   VARCHAR(80) NOT NULL,
+    PRIMARY KEY (user_id, skill)
+);
+
+CREATE TABLE IF NOT EXISTS user_follows (
+    follower_id VARCHAR(64) NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    followee_id VARCHAR(64) NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (follower_id, followee_id),
+    CHECK (follower_id <> followee_id)
+);
+
+CREATE TABLE IF NOT EXISTS user_pinned_items (
+    id          VARCHAR(64)  PRIMARY KEY,
+    user_id     VARCHAR(64)  NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    dataset_id  VARCHAR(64)  REFERENCES datasets(id) ON DELETE SET NULL,
+    title       VARCHAR(160) NOT NULL,
+    description TEXT         NOT NULL DEFAULT '',
+    visibility  VARCHAR(16)  NOT NULL DEFAULT 'Public'
+                CHECK (visibility IN ('Public', 'Internal', 'Private')),
+    forked_from VARCHAR(160),
+    tag_label   VARCHAR(64)  NOT NULL DEFAULT 'YOLO',
+    dot_color   VARCHAR(48)  NOT NULL DEFAULT 'bg-orange-500',
+    target_url  TEXT,
+    sort_order  INTEGER      NOT NULL DEFAULT 0 CHECK (sort_order >= 0),
+    created_at  TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS user_social_links (
+    id         VARCHAR(64)  PRIMARY KEY,
+    user_id    VARCHAR(64)  NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    platform   VARCHAR(24)  NOT NULL
+               CHECK (platform IN ('github', 'orcid', 'facebook', 'linkedin', 'scholar', 'kaggle', 'website')),
+    label      VARCHAR(120) NOT NULL,
+    url        TEXT         NOT NULL,
+    sort_order INTEGER      NOT NULL DEFAULT 0 CHECK (sort_order >= 0)
+);
+
+CREATE TABLE IF NOT EXISTS user_activity_summary (
+    user_id       VARCHAR(64) NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    year          SMALLINT    NOT NULL CHECK (year BETWEEN 2000 AND 2200),
+    scans_total   INTEGER     NOT NULL DEFAULT 0 CHECK (scans_total >= 0),
+    dedup_total   INTEGER     NOT NULL DEFAULT 0 CHECK (dedup_total >= 0),
+    reviews_total INTEGER     NOT NULL DEFAULT 0 CHECK (reviews_total >= 0),
+    posts_total   INTEGER     NOT NULL DEFAULT 0 CHECK (posts_total >= 0),
+    updated_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (user_id, year)
+);
+
 CREATE TABLE IF NOT EXISTS achievements (
     id          VARCHAR(64)  PRIMARY KEY,
     title       VARCHAR(120) NOT NULL,
@@ -402,6 +481,11 @@ CREATE INDEX IF NOT EXISTS idx_notifications_unread    ON notifications (user_id
     WHERE is_read = FALSE;
 CREATE INDEX IF NOT EXISTS idx_posts_public_feed       ON posts (created_at DESC, id DESC)
     WHERE status = 'published' AND visibility = 'public';
+CREATE INDEX IF NOT EXISTS idx_post_tags_tag           ON post_tags (tag);
+CREATE INDEX IF NOT EXISTS idx_user_follows_followee   ON user_follows (followee_id);
+CREATE INDEX IF NOT EXISTS idx_pinned_items_user       ON user_pinned_items (user_id, sort_order ASC);
+CREATE INDEX IF NOT EXISTS idx_user_skills_skill       ON user_skills (skill);
+CREATE INDEX IF NOT EXISTS idx_social_links_user       ON user_social_links (user_id, sort_order ASC);
 
 -- ---------------------------------------------------------------------
 -- 8. METADATA THAM CHIẾU (RBAC, HUY HIỆU, PRESET CHUẨN)
