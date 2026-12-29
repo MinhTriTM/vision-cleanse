@@ -50,6 +50,7 @@ from web.backend.application.profile_service import (  # noqa: E402
     ProfileNotFoundError,
     ProfileService,
 )
+from web.backend.domain.id_generator import generate_id  # noqa: E402
 from web.backend.domain.profile import ProfileConflictError, ProfileValidationError  # noqa: E402
 from web.backend.infrastructure.sqlite_auth_repo import (  # noqa: E402
     AuthConflictError,
@@ -533,6 +534,198 @@ async def api_upload_zip(request: Request, file: UploadFile = File(...)) -> dict
         "filename": filename,
         "files_extracted": file_count,
     }
+
+
+MAX_JSON_BYTES = 50 * 1024 * 1024  # 50 MB cap for standalone COCO JSON
+
+
+@app.post("/api/upload-json")
+async def api_upload_json(request: Request, file: UploadFile = File(...)) -> dict[str, Any]:
+    """Accept a standalone COCO .json annotation file safely."""
+    user = _require_auth(request)
+    _cleanup_expired_uploads()
+    filename = Path(file.filename or "annotations.json").name
+    if not filename.lower().endswith(".json"):
+        raise HTTPException(status_code=400, detail="Chỉ hỗ trợ tệp nhãn định dạng .json.")
+
+    UPLOAD_BASE_DIR.mkdir(parents=True, exist_ok=True)
+    session_dir = UPLOAD_BASE_DIR / f"coco_{uuid.uuid4().hex}"
+    session_dir.mkdir(parents=True, exist_ok=True)
+    dest = session_dir / "annotations.json"
+
+    total = 0
+    chunks: list[bytes] = []
+    try:
+        while chunk := await file.read(1024 * 1024):
+            total += len(chunk)
+            if total > MAX_JSON_BYTES:
+                raise HTTPException(status_code=413, detail="Tệp JSON vượt quá giới hạn 50 MB.")
+            chunks.append(chunk)
+        raw_bytes = b"".join(chunks)
+        parsed = json.loads(raw_bytes.decode("utf-8-sig"))
+        if not isinstance(parsed, dict) or not isinstance(parsed.get("images"), list):
+            raise HTTPException(
+                status_code=400,
+                detail="Tệp JSON không đúng cấu trúc COCO (thiếu mảng 'images').",
+            )
+        dest.write_bytes(raw_bytes)
+    except HTTPException:
+        shutil.rmtree(session_dir, ignore_errors=True)
+        raise
+    except Exception as exc:  # noqa: BLE001
+        shutil.rmtree(session_dir, ignore_errors=True)
+        raise HTTPException(status_code=400, detail="Không thể đọc tệp COCO JSON.") from exc
+
+    _register_root(session_dir, user.id)
+    return {
+        "path": str(dest),
+        "filename": filename,
+        "images_count": len(parsed.get("images", [])),
+    }
+
+
+def _persist_scan_history(
+    *,
+    user_id: str,
+    root_path: Path,
+    report_dir: str,
+    req: ScanRequest,
+    report: dict[str, Any],
+) -> str:
+    """Persist scan run, health findings, diagnostics, and quarantine entries to SQLite."""
+    scan_id = generate_id("SCN", "AP" if req.apply else "DR")
+    health = report.get("health") or {}
+    counts = health.get("counts") or {}
+    diag = health.get("label_diagnostics")
+    with contextlib.closing(_connect_db()) as con:
+        con.execute(
+            """
+            INSERT INTO scan_history (
+                id, user_id, dataset_name, root_path, report_path,
+                quarantine_dir, manifest_path, html_report_path,
+                splits, phash_threshold, dhash_threshold, hash_algo, near_mode,
+                min_size, yolo_enabled, charts_enabled, lang,
+                images_found, images_unreadable_count, duplicate_groups,
+                groups_exact, groups_near, to_quarantine, label_conflicts,
+                health_errors, health_warnings, is_clean, dry_run
+            ) VALUES (
+                ?, ?, ?, ?, ?,
+                ?, ?, ?,
+                ?, ?, ?, ?, ?,
+                ?, ?, ?, ?,
+                ?, ?, ?,
+                ?, ?, ?, ?,
+                ?, ?, ?, ?
+            )
+            """,
+            (
+                scan_id,
+                user_id,
+                root_path.name,
+                str(root_path),
+                report_dir,
+                report.get("quarantine_dir"),
+                report.get("manifest"),
+                report.get("html_report"),
+                ",".join(req.splits),
+                req.phash_threshold,
+                req.dhash_threshold,
+                req.hash_algo,
+                req.near_mode,
+                req.min_size,
+                1 if req.yolo else 0,
+                1 if req.charts else 0,
+                req.lang,
+                int(report.get("images_found", 0)),
+                len(report.get("images_unreadable") or []),
+                int(report.get("duplicate_groups", 0)),
+                int(report.get("groups_exact", 0)),
+                int(report.get("groups_near", 0)),
+                int(report.get("to_quarantine", 0)),
+                int(report.get("label_conflicts", 0)),
+                int(counts.get("errors", 0)),
+                int(counts.get("warnings", 0)),
+                1 if health.get("clean") else 0,
+                0 if req.apply else 1,
+            ),
+        )
+        for idx, f in enumerate((health.get("findings") or [])[:500]):
+            con.execute(
+                """
+                INSERT INTO scan_health_findings (id, scan_id, severity, check_code, check_label, file_path, detail)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    f"{scan_id}-F{idx:04d}",
+                    scan_id,
+                    str(f.get("severity", "info")),
+                    str(f.get("check", "")),
+                    str(f.get("check_label", "")),
+                    str(f.get("path", "")),
+                    str(f.get("detail", "")),
+                ),
+            )
+        if isinstance(diag, dict):
+            con.execute(
+                """
+                INSERT INTO scan_label_diagnostics (
+                    scan_id, label_files, lines_scanned, malformed_lines,
+                    empty_label_files, empty_label_rate, unknown_class_ids_json
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    scan_id,
+                    int(diag.get("label_files", 0)),
+                    int(diag.get("lines_scanned", 0)),
+                    int(diag.get("malformed_lines", 0)),
+                    int(diag.get("empty_label_files", 0)),
+                    diag.get("empty_label_rate"),
+                    json.dumps(diag.get("unknown_class_ids") or []),
+                ),
+            )
+        if req.apply and report.get("manifest"):
+            manifest_file = Path(report["manifest"])
+            if manifest_file.is_file():
+                try:
+                    entries = json.loads(manifest_file.read_text(encoding="utf-8-sig"))
+                    if isinstance(entries, list):
+                        for e in entries[-2000:]:
+                            if not isinstance(e, dict):
+                                continue
+                            qid = generate_id("QRN", "EX" if "exact" in str(e.get("reason", "")) else "NR")
+                            con.execute(
+                                """
+                                INSERT INTO quarantine_entries (
+                                    id, scan_id, user_id, original_path, quarantined_path,
+                                    kept_path, reason, status
+                                ) VALUES (?, ?, ?, ?, ?, ?, ?, 'quarantined')
+                                """,
+                                (
+                                    qid,
+                                    scan_id,
+                                    user_id,
+                                    str(e.get("image", "")),
+                                    str(e.get("quarantined_to", "")),
+                                    str(e.get("kept_path", "")),
+                                    str(e.get("reason", "")),
+                                ),
+                            )
+                except (OSError, json.JSONDecodeError):
+                    pass
+            con.execute(
+                """
+                INSERT INTO audit_logs (id, actor_id, action, target_type, target_id, detail_json)
+                VALUES (?, ?, 'quarantine:apply', 'scan', ?, ?)
+                """,
+                (
+                    generate_id("AUD", "QR"),
+                    user_id,
+                    scan_id,
+                    json.dumps({"to_quarantine": int(report.get("to_quarantine", 0))}),
+                ),
+            )
+        con.commit()
+    return scan_id
 
 
 @app.get("/api/health")
@@ -1156,14 +1349,30 @@ def api_scan(req: ScanRequest, request: Request) -> dict[str, Any]:
 
     _register_root(root_path, user.id)
     _register_root(report_dir, user.id)
-    state_updates: dict[str, Any] = {"report_dir": report_dir}
+    state_updates: dict[str, Any] = {"report_dir": report_dir, "root_dir": str(root_path)}
     if "quarantine_dir" in report:
         _register_root(report["quarantine_dir"], user.id)
         state_updates["quarantine_dir"] = report["quarantine_dir"]
     if "manifest" in report:
         state_updates["manifest_path"] = report["manifest"]
 
+    coco_out = (report.get("coco_sync") or {}).get("output")
+    if coco_out:
+        state_updates["coco_output"] = str(coco_out)
+
     decorated = _decorate_health(report, req.lang)
+    try:
+        scan_id = _persist_scan_history(
+            user_id=user.id,
+            root_path=root_path,
+            report_dir=report_dir,
+            req=req,
+            report=decorated,
+        )
+        decorated["scan_id"] = scan_id
+    except Exception:  # noqa: BLE001 - do not discard scan result on logging issue
+        pass
+
     state_updates["report"] = decorated
     _update_user_state(user.id, **state_updates)
 
@@ -1173,6 +1382,142 @@ def api_scan(req: ScanRequest, request: Request) -> dict[str, Any]:
         "report_dir": report_dir,
         "charts": charts_list,
     }
+
+
+@app.get("/api/scans/history")
+def api_scan_history(request: Request, limit: int = Query(default=20, ge=1, le=100)) -> dict[str, Any]:
+    """Return the authenticated user's persisted scan history."""
+    user = _require_auth(request)
+    with contextlib.closing(_connect_db()) as con:
+        rows = con.execute(
+            """
+            SELECT id, dataset_name, root_path, report_path, quarantine_dir, manifest_path,
+                   images_found, duplicate_groups, to_quarantine, label_conflicts,
+                   health_errors, health_warnings, is_clean, dry_run, created_at
+            FROM scan_history
+            WHERE user_id = ?
+            ORDER BY created_at DESC
+            LIMIT ?
+            """,
+            (user.id, limit),
+        ).fetchall()
+    return {
+        "items": [
+            {
+                "id": r["id"],
+                "dataset_name": r["dataset_name"],
+                "dataset_root": r["root_path"],
+                "report_dir": r["report_path"],
+                "quarantine_dir": r["quarantine_dir"],
+                "manifest_path": r["manifest_path"],
+                "images_found": int(r["images_found"]),
+                "duplicate_groups": int(r["duplicate_groups"]),
+                "to_quarantine": int(r["to_quarantine"]),
+                "label_conflicts": int(r["label_conflicts"]),
+                "health_errors": int(r["health_errors"]),
+                "health_warnings": int(r["health_warnings"]),
+                "is_clean": bool(r["is_clean"]),
+                "dry_run": bool(r["dry_run"]),
+                "created_at": r["created_at"],
+            }
+            for r in rows
+        ]
+    }
+
+
+@app.get("/api/export/report/{kind}")
+def api_export_report(
+    kind: Literal["json", "html", "conflicts", "coco"],
+    request: Request,
+    report_dir: str | None = Query(default=None),
+) -> FileResponse:
+    """Download report.json, report.html, conflict_report.csv, or cleaned COCO JSON."""
+    user = _require_auth(request)
+    state = _get_user_state(user.id)
+    is_admin = user.role == "admin"
+    if kind == "coco":
+        coco_out = state.get("coco_output")
+        if not coco_out:
+            raise HTTPException(status_code=404, detail="Chưa có tệp COCO đã lọc.")
+        target = _assert_path_in_scope(coco_out, label="tệp COCO sạch", user_id=user.id, is_admin=is_admin)
+        if not target.is_file():
+            raise HTTPException(status_code=404, detail="Không tìm thấy tệp COCO sạch.")
+        return FileResponse(
+            str(target),
+            filename=target.name,
+            media_type="application/json",
+            headers={"X-Content-Type-Options": "nosniff"},
+        )
+
+    base = (
+        _assert_path_in_scope(report_dir, label="thư mục báo cáo", user_id=user.id, is_admin=is_admin)
+        if report_dir
+        else (Path(state["report_dir"]) if state.get("report_dir") else None)
+    )
+    if not base:
+        raise HTTPException(status_code=404, detail="Chưa có báo cáo nào.")
+    file_map = {
+        "json": ("report.json", "application/json"),
+        "html": ("report.html", "text/html; charset=utf-8"),
+        "conflicts": ("conflict_report.csv", "text/csv; charset=utf-8"),
+    }
+    fname, media = file_map[kind]
+    target = (base / fname).resolve()
+    if not target.is_file():
+        raise HTTPException(status_code=404, detail=f"Chưa có tệp {fname}.")
+    return FileResponse(
+        str(target),
+        filename=fname,
+        media_type=media,
+        headers={"X-Content-Type-Options": "nosniff"},
+    )
+
+
+@app.get("/api/export/dataset-zip")
+def api_export_dataset_zip(request: Request) -> FileResponse:
+    """Package and download the active dataset root (excluding reports/quarantine) as .zip."""
+    user = _require_auth(request)
+    state = _get_user_state(user.id)
+    root_raw = state.get("root_dir")
+    if not root_raw:
+        raise HTTPException(status_code=404, detail="Chưa có phiên quét dataset nào để xuất.")
+    root_path = _assert_path_in_scope(root_raw, label="thư mục dataset", user_id=user.id, is_admin=(user.role == "admin"))
+    if not root_path.is_dir():
+        raise HTTPException(status_code=404, detail="Thư mục dataset không còn tồn tại.")
+
+    report_dir_resolved = Path(state["report_dir"]).resolve() if state.get("report_dir") else None
+    q_dir_resolved = Path(state["quarantine_dir"]).resolve() if state.get("quarantine_dir") else None
+
+    UPLOAD_BASE_DIR.mkdir(parents=True, exist_ok=True)
+    tmp_zip = UPLOAD_BASE_DIR / f"export_{uuid.uuid4().hex}.zip"
+    file_count = 0
+    try:
+        with zipfile.ZipFile(tmp_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            for item in sorted(root_path.rglob("*")):
+                if not item.is_file():
+                    continue
+                item_res = item.resolve()
+                if report_dir_resolved and _is_within_any(item_res, (report_dir_resolved,)):
+                    continue
+                if q_dir_resolved and _is_within_any(item_res, (q_dir_resolved,)):
+                    continue
+                zf.write(item, arcname=str(item.relative_to(root_path)))
+                file_count += 1
+                if file_count > MAX_ZIP_FILES:
+                    raise HTTPException(status_code=413, detail="Dataset quá lớn để đóng gói trực tiếp.")
+    except HTTPException:
+        tmp_zip.unlink(missing_ok=True)
+        raise
+    except Exception as exc:  # noqa: BLE001
+        tmp_zip.unlink(missing_ok=True)
+        raise HTTPException(status_code=500, detail="Không thể đóng gói dataset.") from exc
+
+    return FileResponse(
+        str(tmp_zip),
+        filename=f"{root_path.name}_clean.zip",
+        media_type="application/zip",
+        headers={"X-Content-Type-Options": "nosniff"},
+    )
 
 
 @app.post("/api/report/load")

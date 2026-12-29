@@ -153,6 +153,72 @@ class TestBackendSecurityAndDb(unittest.TestCase):
         self.assertEqual(ctx.exception.status_code, 403)
         self.assertEqual(server._assert_path_in_scope(dir_a, user_id="alice-id"), dir_a.resolve())
 
+    def test_upload_json_scan_persist_and_export_flow(self):
+        import io
+        import json
+        from PIL import Image
+
+        tok, _ = server._auth_repo.register(
+            username="flowuser", email="flow@example.com", password="Password123!", display_name="Flow"
+        )
+        headers = {"Authorization": f"Bearer {tok}"}
+
+        # 1. Create a tiny valid dataset zip with 2 identical images (train + test)
+        buf = io.BytesIO()
+        img_buf = io.BytesIO()
+        Image.new("RGB", (64, 64), (120, 80, 40)).save(img_buf, format="PNG")
+        img_bytes = img_buf.getvalue()
+        with zipfile.ZipFile(buf, "w") as zf:
+            zf.writestr("ds/train/a.png", img_bytes)
+            zf.writestr("ds/test/a_copy.png", img_bytes)
+        r_up = self.client.post(
+            "/api/upload-zip",
+            headers=headers,
+            files={"file": ("ds.zip", buf.getvalue(), "application/zip")},
+        )
+        self.assertEqual(r_up.status_code, 200)
+        ds_root = r_up.json()["root"]
+
+        # 2. Upload standalone COCO JSON
+        coco_payload = json.dumps({
+            "images": [{"id": 1, "file_name": "train/a.png"}, {"id": 2, "file_name": "test/a_copy.png"}],
+            "annotations": [{"id": 10, "image_id": 1}, {"id": 11, "image_id": 2}],
+        }).encode("utf-8")
+        r_coco = self.client.post(
+            "/api/upload-json",
+            headers=headers,
+            files={"file": ("ann.json", coco_payload, "application/json")},
+        )
+        self.assertEqual(r_coco.status_code, 200)
+        coco_path = r_coco.json()["path"]
+
+        # 3. Dry-run scan
+        r_scan = self.client.post(
+            "/api/scan",
+            headers=headers,
+            json={"root": ds_root, "splits": ["train", "test"], "coco_path": coco_path, "apply": False},
+        )
+        self.assertEqual(r_scan.status_code, 200)
+        rep = r_scan.json()["report"]
+        self.assertEqual(rep["duplicate_groups"], 1)
+        self.assertTrue(rep.get("scan_id", "").startswith("SCN-DR-"))
+
+        # 4. History persisted in SQLite
+        r_hist = self.client.get("/api/scans/history", headers=headers)
+        self.assertEqual(r_hist.status_code, 200)
+        self.assertEqual(len(r_hist.json()["items"]), 1)
+
+        # 5. Export report.json & dataset zip
+        r_exp = self.client.get("/api/export/report/json", headers=headers)
+        self.assertEqual(r_exp.status_code, 200)
+        self.assertEqual(r_exp.json()["duplicate_groups"], 1)
+        r_zip = self.client.get("/api/export/dataset-zip", headers=headers)
+        self.assertEqual(r_zip.status_code, 200)
+        with zipfile.ZipFile(io.BytesIO(r_zip.content)) as zf:
+            names = zf.namelist()
+            self.assertIn("train/a.png", names)
+            self.assertFalse(any("vision_cleanse_report" in n for n in names))
+
 
 if __name__ == "__main__":
     unittest.main()
