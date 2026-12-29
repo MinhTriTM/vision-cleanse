@@ -146,3 +146,45 @@ def is_blank(path: str | Path) -> bool:
     """
     pixels = _grayscale_pixels(path, (32, 32))
     return float(pixels.std()) < 1.0
+
+
+def extract_features(
+    path: str | Path,
+    hash_algo: str = "md5",
+    hash_size: int = 8,
+    highfreq_factor: int = 4,
+) -> dict:
+    """Single-pass extraction of file hash, size, pHash, dHash, and blank flag.
+
+    Opens and decodes the image once (EXIF-oriented, alpha composited on
+    white) instead of decoding separately per hash/check.
+    """
+    p = Path(path)
+    digest = file_hash(p, hash_algo)
+    size = p.stat().st_size
+    img_size = hash_size * highfreq_factor
+    with _open_image_safe(p) as im:
+        exif = im.getexif()
+        orientation = exif.get(274, 1) if exif else 1
+        raw_w, raw_h = im.size
+        width, height = (raw_h, raw_w) if orientation in (5, 6, 7, 8) else (raw_w, raw_h)
+        oriented = ImageOps.exif_transpose(im)
+        gray = _to_rgb_no_black_alpha(oriented).convert("L")
+        px_dct = np.asarray(gray.resize((img_size, img_size), Image.Resampling.LANCZOS), dtype=np.float64)
+        px_dhash = np.asarray(gray.resize((hash_size + 1, hash_size), Image.Resampling.LANCZOS), dtype=np.float64)
+
+    dct = _dct_matrix(img_size)
+    coeffs = dct @ px_dct @ dct.T
+    low = coeffs[:hash_size, :hash_size]
+    ph = _bits_to_int(low > np.median(low))
+    dh = _bits_to_int(px_dhash[:, 1:] > px_dhash[:, :-1])
+    blank = float(px_dct.std()) < 1.0
+    return {
+        "md5": digest,
+        "phash": ph,
+        "dhash": dh,
+        "width": width,
+        "height": height,
+        "size": size,
+        "blank": blank,
+    }

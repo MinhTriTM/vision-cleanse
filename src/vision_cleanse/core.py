@@ -20,10 +20,11 @@ Safety contract (read this before using ``apply`` mode):
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from . import utils
-from .extractors import dhash, file_hash, image_size, is_blank, phash
+from .extractors import extract_features
 from .health import run_health_checks
 from .i18n import normalize_lang
 from .matchers import group_duplicates
@@ -177,24 +178,28 @@ def clean(
         root, unique_splits, allow_external_splits=allow_external_splits
     )
 
-    # --- Feature extraction (rings 1 + 2) ---
+    # --- Feature extraction (rings 1 + 2, single-pass per image) ---
     unreadable: list[str] = []
-    for rec in records:
+
+    def _extract_one(rec: dict) -> tuple[dict, dict | None, str | None]:
         p = Path(rec["path"])
         try:
-            # Compute into locals first: on failure nothing is
-            # assigned, so a half-hashed record can never leak
-            # into grouping (that was a real KeyError bug).
-            md5 = file_hash(p, hash_algo)
-            ph, dh = phash(p), dhash(p)
-            w, h = image_size(p)
-            size = p.stat().st_size
-            blank = is_blank(p)
+            feats = extract_features(p, hash_algo=hash_algo)
+            return rec, feats, None
         except Exception as exc:  # noqa: BLE001 - any unreadable file is corrupt input, not a bug
-            unreadable.append(f"{p}: {exc}")
-            continue
-        rec.update({"md5": md5, "phash": ph, "dhash": dh,
-                    "width": w, "height": h, "size": size, "blank": blank})
+            return rec, None, f"{p}: {exc}"
+
+    if len(records) > 16:
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            results = list(pool.map(_extract_one, records))
+    else:
+        results = [_extract_one(r) for r in records]
+
+    for rec, feats, err in results:
+        if err is not None:
+            unreadable.append(err)
+        elif feats is not None:
+            rec.update(feats)
 
     usable = [r for r in records if "md5" in r]
     groups = group_duplicates(usable, phash_threshold, dhash_threshold, near_mode)

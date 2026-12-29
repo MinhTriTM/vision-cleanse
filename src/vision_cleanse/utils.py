@@ -672,25 +672,35 @@ def sync_coco(coco_path: str | Path, removed_image_paths: list[str | Path], outp
     coco = json.loads(src_path.read_text(encoding="utf-8-sig"))
     images = coco.get("images", [])
     basename_counts: dict[str, int] = {}
+    has_dir_for_name: set[str] = set()
     for im in images:
-        basename_counts[Path(im.get("file_name") or "").name] = (
-            basename_counts.get(Path(im.get("file_name") or "").name, 0) + 1
-        )
-    removed = [Path(p) for p in removed_image_paths]
+        fn = im.get("file_name") or ""
+        fp = Path(fn)
+        name = fp.name
+        basename_counts[name] = basename_counts.get(name, 0) + 1
+        if len(fp.parts) > 1:
+            has_dir_for_name.add(name)
+
+    removed_by_name: dict[str, list[Path]] = {}
+    for p in removed_image_paths:
+        rp = Path(p)
+        removed_by_name.setdefault(rp.name, []).append(rp)
+
     warnings: list[str] = []
-    for r in removed:
-        if basename_counts.get(r.name, 0) > 1 and not any(
-            len(Path(im.get("file_name") or "").parts) > 1
-            and Path(im.get("file_name") or "").name == r.name
-            for im in images
-        ):
+    for name in removed_by_name:
+        if basename_counts.get(name, 0) > 1 and name not in has_dir_for_name:
             warnings.append(
-                f"basename {r.name!r} matches {basename_counts[r.name]} COCO images "
+                f"basename {name!r} matches {basename_counts[name]} COCO images "
                 "with no directory information; kept (ambiguous)"
             )
+
     drop_ids = set()
     for im in images:
-        if any(_coco_matches(im.get("file_name") or "", r, basename_counts) for r in removed):
+        fn = im.get("file_name") or ""
+        candidates = removed_by_name.get(Path(fn).name)
+        if not candidates:
+            continue
+        if any(_coco_matches(fn, r, basename_counts) for r in candidates):
             drop_ids.add(im["id"])
     kept_images = [im for im in images if im["id"] not in drop_ids]
     kept_ids = {im["id"] for im in kept_images}

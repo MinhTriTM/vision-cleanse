@@ -93,15 +93,36 @@ def group_duplicates(
         raise ValueError(f"unknown near_mode: {near_mode!r} (expected 'or' or 'and')")
     n = len(records)
     uf = UnionFind(n)
-    for i in range(n):
-        for j in range(i + 1, n):
-            dp = hamming(records[i]["phash"], records[j]["phash"]) <= phash_threshold
-            dd = hamming(records[i]["dhash"], records[j]["dhash"]) <= dhash_threshold
-            near = (dp or dd) if near_mode == "or" else (dp and dd)
-            if records[i].get("blank") or records[j].get("blank"):
-                near = False
-            if records[i]["md5"] == records[j]["md5"] or near:
-                uf.union(i, j)
+
+    # Pass 1: O(n) exact-duplicate bucketing by content hash.
+    by_md5: dict[str, int] = {}
+    reps: list[int] = []
+    for i, rec in enumerate(records):
+        digest = rec["md5"]
+        first = by_md5.get(digest)
+        if first is None:
+            by_md5[digest] = i
+            if not rec.get("blank"):
+                reps.append(i)
+        else:
+            uf.union(first, i)
+
+    # Pass 2: near-duplicate check only among non-blank unique hash reps.
+    m = len(reps)
+    use_or = near_mode == "or"
+    for a in range(m):
+        i = reps[a]
+        pi, di = records[i]["phash"], records[i]["dhash"]
+        for b in range(a + 1, m):
+            j = reps[b]
+            dp = hamming(pi, records[j]["phash"]) <= phash_threshold
+            if use_or:
+                if dp or hamming(di, records[j]["dhash"]) <= dhash_threshold:
+                    uf.union(i, j)
+            else:
+                if dp and hamming(di, records[j]["dhash"]) <= dhash_threshold:
+                    uf.union(i, j)
+
     out = []
     for members in uf.groups():
         md5s = {records[i]["md5"] for i in members}
