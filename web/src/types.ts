@@ -83,6 +83,8 @@ export interface CleanReport {
   quarantine_dir?: string;
   manifest?: string;
   html_report?: string;
+  coco_sync?: Record<string, unknown>;
+  scan_id?: string;
   warnings?: string[];
 }
 

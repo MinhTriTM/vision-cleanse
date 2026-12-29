@@ -10,13 +10,37 @@ import type {
   UserProfileRecord,
 } from "./types";
 
+function getStoredToken(): string {
+  return localStorage.getItem("vc_auth_token") ?? sessionStorage.getItem("vc_auth_token") ?? "";
+}
+
 function authHeaders(): Record<string, string> {
-  const token = localStorage.getItem("vc_auth_token");
+  const token = getStoredToken();
   return token ? { Authorization: `Bearer ${token}` } : {};
+}
+
+function formatApiErrorDetail(body: unknown, fallback: string): string {
+  if (!body || typeof body !== "object") return fallback;
+  const detail = (body as { detail?: unknown }).detail;
+  if (typeof detail === "string" && detail.trim()) return detail;
+  if (Array.isArray(detail)) {
+    const msgs = detail
+      .map((item) => {
+        if (typeof item === "string") return item;
+        if (item && typeof item === "object" && "msg" in item) {
+          return String((item as { msg: unknown }).msg);
+        }
+        return "";
+      })
+      .filter(Boolean);
+    if (msgs.length > 0) return msgs.join("; ");
+  }
+  return fallback;
 }
 
 async function jsonRequest<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, {
+    credentials: "include",
     ...init,
     headers: {
       "Content-Type": "application/json",
@@ -27,8 +51,8 @@ async function jsonRequest<T>(url: string, init?: RequestInit): Promise<T> {
   if (!res.ok) {
     let detail = `HTTP ${res.status}`;
     try {
-      const body = (await res.json()) as { detail?: string };
-      if (body.detail) detail = body.detail;
+      const body: unknown = await res.json();
+      detail = formatApiErrorDetail(body, detail);
     } catch {
       // ignore non-JSON errors
     }
@@ -76,20 +100,90 @@ export async function uploadDatasetZip(
   form.append("file", file);
   const res = await fetch("/api/upload-zip", {
     method: "POST",
+    credentials: "include",
     headers: authHeaders(),
     body: form,
   });
   if (!res.ok) {
     let detail = `HTTP ${res.status}`;
     try {
-      const body = (await res.json()) as { detail?: string };
-      if (body.detail) detail = body.detail;
+      detail = formatApiErrorDetail(await res.json(), detail);
     } catch {
       // ignore non-JSON errors
     }
     throw new Error(detail);
   }
   return (await res.json()) as { root: string; filename: string; files_extracted: number };
+}
+
+export async function uploadCocoJson(
+  file: File,
+): Promise<{ path: string; filename: string; images_count: number }> {
+  const form = new FormData();
+  form.append("file", file);
+  const res = await fetch("/api/upload-json", {
+    method: "POST",
+    credentials: "include",
+    headers: authHeaders(),
+    body: form,
+  });
+  if (!res.ok) {
+    let detail = `HTTP ${res.status}`;
+    try {
+      detail = formatApiErrorDetail(await res.json(), detail);
+    } catch {
+      // ignore non-JSON errors
+    }
+    throw new Error(detail);
+  }
+  return (await res.json()) as { path: string; filename: string; images_count: number };
+}
+
+export async function downloadExportFile(url: string, fallbackName: string): Promise<void> {
+  const res = await fetch(url, {
+    credentials: "include",
+    headers: authHeaders(),
+  });
+  if (!res.ok) {
+    let detail = `HTTP ${res.status}`;
+    try {
+      detail = formatApiErrorDetail(await res.json(), detail);
+    } catch {
+      // ignore non-JSON errors
+    }
+    throw new Error(detail);
+  }
+  const blob = await res.blob();
+  const objUrl = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = objUrl;
+  a.download = fallbackName;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  window.setTimeout(() => URL.revokeObjectURL(objUrl), 5000);
+}
+
+export interface ScanHistoryItem {
+  id: string;
+  dataset_name: string;
+  dataset_root: string;
+  report_dir: string | null;
+  quarantine_dir: string | null;
+  manifest_path: string | null;
+  images_found: number;
+  duplicate_groups: number;
+  to_quarantine: number;
+  label_conflicts: number;
+  health_errors: number;
+  health_warnings: number;
+  is_clean: boolean;
+  dry_run: boolean;
+  created_at: string;
+}
+
+export function fetchScanHistory(): Promise<{ items: ScanHistoryItem[] }> {
+  return jsonRequest<{ items: ScanHistoryItem[] }>("/api/scans/history");
 }
 
 export function registerAccount(payload: {

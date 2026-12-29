@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   Archive,
@@ -13,6 +13,7 @@ import {
   Cloud,
   Copy,
   Database,
+  Download,
   FileJson,
   FileText,
   FolderOpen,
@@ -36,15 +37,18 @@ import {
 } from "lucide-react";
 import {
   chartUrl,
+  downloadExportFile,
   fetchCurrentUser,
   fetchManifest,
   fetchMyDatasets,
+  fetchScanHistory,
   loadReportFile,
   logoutAccount,
   restoreManifest,
   runScan,
   searchDatasetsAndUsers,
   updateDatasetVisibility,
+  type ScanHistoryItem,
   type SearchResultResponse,
 } from "./api";
 import AuthView from "./components/AuthView";
@@ -83,9 +87,12 @@ const SIDEBAR_ITEMS: { id: SidebarSection; label: string; icon: typeof User }[] 
 ];
 
 const DATASET_SUBTABS: { id: Exclude<TabId, "scan">; label: string; icon: typeof BarChart3 }[] = [
+  { id: "stats", label: "Thống kê", icon: BarChart3 },
+  { id: "duplicates", label: "Nhóm trùng lặp", icon: GitCompareArrows },
   { id: "conflicts", label: "Xung đột nhãn", icon: AlertTriangle },
   { id: "health", label: "Sức khỏe ảnh", icon: HeartPulse },
   { id: "charts", label: "Biểu đồ", icon: ImageIcon },
+  { id: "quarantine", label: "Quarantine", icon: Archive },
 ];
 
 interface BackgroundJob {
@@ -131,9 +138,11 @@ function StatCard({
 }
 
 export default function App() {
-  const [authToken, setAuthToken] = useState<string>(() => localStorage.getItem(TOKEN_STORAGE_KEY) ?? "");
+  const readInitialToken = () =>
+    localStorage.getItem(TOKEN_STORAGE_KEY) ?? sessionStorage.getItem(TOKEN_STORAGE_KEY) ?? "";
+  const [authToken, setAuthToken] = useState<string>(readInitialToken);
   const [authUser, setAuthUser] = useState<AuthUser | null>(null);
-  const [authChecking, setAuthChecking] = useState<boolean>(() => Boolean(localStorage.getItem(TOKEN_STORAGE_KEY)));
+  const [authChecking, setAuthChecking] = useState<boolean>(() => Boolean(readInitialToken()));
   const [authModalMode, setAuthModalMode] = useState<"login" | "register" | null>(null);
   const [publicLang, setPublicLang] = useState<"vi" | "en">(() =>
     localStorage.getItem("vc_public_lang") === "en" ? "en" : "vi",
@@ -142,7 +151,12 @@ export default function App() {
     localStorage.setItem("vc_public_lang", next);
     setPublicLang(next);
   };
-  const [dark, setDark] = useState(false);
+  const [dark, setDark] = useState<boolean>(() => localStorage.getItem("vc_dark_mode") === "1");
+
+  useEffect(() => {
+    localStorage.setItem("vc_dark_mode", dark ? "1" : "0");
+    document.documentElement.classList.toggle("dark", dark);
+  }, [dark]);
 
   useEffect(() => {
     if (!authToken) {
@@ -158,6 +172,7 @@ export default function App() {
       .catch(() => {
         if (!active) return;
         localStorage.removeItem(TOKEN_STORAGE_KEY);
+        sessionStorage.removeItem(TOKEN_STORAGE_KEY);
         setAuthToken("");
         setAuthUser(null);
       })
@@ -169,8 +184,14 @@ export default function App() {
     };
   }, [authToken]);
 
-  const handleAuthenticated = (auth: AuthResponse) => {
-    localStorage.setItem(TOKEN_STORAGE_KEY, auth.token);
+  const handleAuthenticated = (auth: AuthResponse, rememberMe = true) => {
+    localStorage.removeItem(TOKEN_STORAGE_KEY);
+    sessionStorage.removeItem(TOKEN_STORAGE_KEY);
+    if (rememberMe) {
+      localStorage.setItem(TOKEN_STORAGE_KEY, auth.token);
+    } else {
+      sessionStorage.setItem(TOKEN_STORAGE_KEY, auth.token);
+    }
     setAuthToken(auth.token);
     setAuthUser(auth.user);
     setAuthModalMode(null);
@@ -181,6 +202,7 @@ export default function App() {
   const handleLogout = () => {
     const token = authToken;
     localStorage.removeItem(TOKEN_STORAGE_KEY);
+    sessionStorage.removeItem(TOKEN_STORAGE_KEY);
     setAuthToken("");
     setAuthUser(null);
     setSection("home");
@@ -226,8 +248,19 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [headerSearch]);
   const [tab, setTab] = useState<TabId>("stats");
-  const [defaultLang, setDefaultLang] = useState<"vi" | "en" | "zh">("vi");
+  const [defaultLang, setDefaultLang] = useState<"vi" | "en" | "zh">(() => {
+    const saved = localStorage.getItem("vc_default_lang");
+    return saved === "en" || saved === "zh" ? saved : "vi";
+  });
+  const handleDefaultLangChange = (next: "vi" | "en" | "zh") => {
+    localStorage.setItem("vc_default_lang", next);
+    setDefaultLang(next);
+  };
   const [defaultDryRun, setDefaultDryRun] = useState(true);
+  const [lastScanRequest, setLastScanRequest] = useState<ScanRequest | null>(null);
+  const [scanHistory, setScanHistory] = useState<ScanHistoryItem[]>([]);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const toastTimerRef = useRef<number | null>(null);
   const [recentReports, setRecentReports] = useState<{ path: string; name: string; images: number; time: string }[]>([]);
   const [savedItems, setSavedItems] = useState<{ id: string; title: string; subtitle: string; reportPath?: string }[]>([]);
   const [myDbDatasets, setMyDbDatasets] = useState<DatasetCardData[]>([]);
@@ -270,9 +303,46 @@ export default function App() {
   const [confirmRestore, setConfirmRestore] = useState(false);
 
   const showToast = (msg: string, kind: "ok" | "err" = "ok") => {
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
     setToast({ msg, kind });
-    window.setTimeout(() => setToast(null), 3500);
+    toastTimerRef.current = window.setTimeout(() => {
+      setToast(null);
+      toastTimerRef.current = null;
+    }, 3500);
   };
+
+  useEffect(() => {
+    if (!authUser) {
+      setScanHistory([]);
+      return;
+    }
+    let active = true;
+    fetchScanHistory()
+      .then((res) => {
+        if (active) setScanHistory(res.items);
+      })
+      .catch(() => {
+        if (active) setScanHistory([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [authUser, bgJobs.length]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      if (zoom) setZoom(null);
+      else if (confirmRestore) setConfirmRestore(false);
+      else if (pendingApply) setPendingApply(null);
+      else if (loadModalOpen) setLoadModalOpen(false);
+      else if (mobileMenuOpen) setMobileMenuOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [zoom, confirmRestore, pendingApply, loadModalOpen, mobileMenuOpen]);
 
   const removalReasons = useMemo(() => {
     const map: Record<string, string> = {};
@@ -345,14 +415,15 @@ export default function App() {
     showToast(`Đã bắt đầu chạy ngầm: ${jobName}`);
 
     try {
+      setLastScanRequest(payload);
       const res = await runScan(payload);
       const finishedTime = new Date().toLocaleString("vi-VN");
-      const reportPath = `${res.report_dir}/report.json`;
+      const reportPath = `${res.report_dir.replace(/\\/g, "/")}/report.json`;
 
-      setReport(res.report);
-      setReportDir(res.report_dir);
-      setCharts(res.charts);
-      setDupPage(1);
+      setReport((cur) => cur ?? res.report);
+      setReportDir((cur) => cur ?? res.report_dir);
+      setCharts((cur) => (cur.length > 0 ? cur : res.charts));
+      if (!report) setDupPage(1);
       if (res.report.manifest) setManifestPath(res.report.manifest);
 
       setBgJobs((prev) =>
@@ -940,10 +1011,51 @@ export default function App() {
             <h3 className="text-sm font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">
               File đã chạy
             </h3>
-            {!hasAnyHistory ? (
+            {!hasAnyHistory && scanHistory.length === 0 ? (
               emptyState("Chưa có lịch sử làm việc", "")
             ) : (
               <div className="space-y-3">
+                {scanHistory.map((item) => (
+                  <div
+                    key={item.id}
+                    className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900"
+                  >
+                    <div className="flex items-start gap-3">
+                      <span
+                        className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl ${
+                          item.is_clean
+                            ? "bg-emerald-50 text-emerald-600 dark:bg-emerald-500/15 dark:text-emerald-400"
+                            : "bg-amber-50 text-amber-600 dark:bg-amber-500/15 dark:text-amber-400"
+                        }`}
+                      >
+                        <Database className="h-4 w-4" />
+                      </span>
+                      <div>
+                        <p className="font-bold text-slate-900 dark:text-white">
+                          {item.dataset_name}{" "}
+                          <span className="ml-1 rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                            {item.dry_run ? "Xem trước" : "Đã cách ly"}
+                          </span>
+                        </p>
+                        <p className="text-xs text-slate-500 dark:text-slate-400">
+                          {item.images_found} ảnh · {item.duplicate_groups} nhóm trùng · {item.label_conflicts} xung đột · {item.created_at}
+                        </p>
+                      </div>
+                    </div>
+                    {item.report_dir && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setReportPathInput(`${item.report_dir}/report.json`);
+                          setLoadModalOpen(true);
+                        }}
+                        className="rounded-xl bg-orange-50 px-3 py-1.5 text-xs font-bold text-orange-700 transition hover:bg-orange-100 dark:bg-orange-500/15 dark:text-orange-300 dark:hover:bg-orange-500/25"
+                      >
+                        Mở báo cáo
+                      </button>
+                    )}
+                  </div>
+                ))}
                 {finishedJobs.map((job) => (
                   <div
                     key={job.id}
@@ -1085,9 +1197,9 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setDark((d) => !d)}
-                className="inline-flex items-center gap-2 rounded-xl bg-slate-100 px-4 py-2 text-sm font-semibold text-slate-800 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-100"
+                className="inline-flex items-center gap-2 rounded-xl bg-slate-100 px-4 py-2 text-sm font-semibold text-slate-800 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700"
               >
-                {dark ? <Sun className="h-4 w-4 text-amber-500" /> : <Moon className="h-4 w-4 text-indigo-500" />}
+                {dark ? <Sun className="h-4 w-4 text-amber-500" /> : <Moon className="h-4 w-4 text-orange-500" />}
                 {dark ? "Chế độ Tối" : "Chế độ Sáng"}
               </button>
             </div>
@@ -1095,7 +1207,7 @@ export default function App() {
               <p className="text-sm font-bold text-slate-800 dark:text-slate-100">Ngôn ngữ mặc định</p>
               <select
                 value={defaultLang}
-                onChange={(e) => setDefaultLang(e.target.value as "vi" | "en" | "zh")}
+                onChange={(e) => handleDefaultLangChange(e.target.value as "vi" | "en" | "zh")}
                 className="rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-800 dark:text-white"
               >
                 <option value="vi">Tiếng Việt</option>
@@ -1123,7 +1235,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={handleLogout}
-                  className="inline-flex items-center gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-2 text-xs font-bold text-red-700 transition hover:bg-red-100 dark:border-red-500/30 dark:bg-red-500/15 dark:text-red-300"
+                  className="inline-flex items-center gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-2 text-xs font-bold text-red-700 transition hover:bg-red-100 dark:border-red-500/30 dark:bg-red-500/15 dark:text-red-300 dark:hover:bg-red-500/25"
                 >
                   <LogOut className="h-4 w-4" />
                   Đăng xuất
@@ -1209,6 +1321,7 @@ export default function App() {
           isScanning={isScanning}
           error={scanError}
           defaultReportDir={reportDir ?? ""}
+          defaultLang={defaultLang}
           source={scanSource}
           savedItems={savedItems}
           onSourceChange={setScanSource}
@@ -1285,8 +1398,73 @@ export default function App() {
               label="Lỗi / Cảnh báo"
               value={report.health?.counts?.total ?? 0}
               icon={HeartPulse}
-              accent="bg-indigo-50 text-indigo-600 dark:bg-indigo-500/15 dark:text-indigo-400"
+              accent="bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-200"
             />
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5 rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+            <span className="mr-1 text-xs font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+              Xuất kết quả:
+            </span>
+            <button
+              type="button"
+              onClick={() =>
+                void downloadExportFile("/api/export/dataset-zip", "dataset_clean.zip").catch((e) =>
+                  showToast(e instanceof Error ? e.message : "Lỗi tải xuống", "err"),
+                )
+              }
+              className="inline-flex items-center gap-1.5 rounded-xl bg-orange-600 px-3.5 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-orange-700"
+            >
+              <Download className="h-3.5 w-3.5" /> Tải dataset sạch (.zip)
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                void downloadExportFile("/api/export/report/json", "report.json").catch((e) =>
+                  showToast(e instanceof Error ? e.message : "Lỗi tải xuống", "err"),
+                )
+              }
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 transition hover:border-orange-300 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+            >
+              <FileJson className="h-3.5 w-3.5 text-orange-600" /> report.json
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                void downloadExportFile("/api/export/report/html", "report.html").catch((e) =>
+                  showToast(e instanceof Error ? e.message : "Lỗi tải xuống", "err"),
+                )
+              }
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 transition hover:border-orange-300 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+            >
+              <FileText className="h-3.5 w-3.5 text-orange-600" /> report.html
+            </button>
+            {report.label_conflicts > 0 && (
+              <button
+                type="button"
+                onClick={() =>
+                  void downloadExportFile("/api/export/report/conflicts", "conflict_report.csv").catch((e) =>
+                    showToast(e instanceof Error ? e.message : "Lỗi tải xuống", "err"),
+                  )
+                }
+                className="inline-flex items-center gap-1.5 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-red-700 transition hover:bg-red-100 dark:border-red-500/30 dark:bg-red-500/15 dark:text-red-300 dark:hover:bg-red-500/25"
+              >
+                <AlertTriangle className="h-3.5 w-3.5" /> conflict_report.csv
+              </button>
+            )}
+            {report.coco_sync && !report.dry_run && (
+              <button
+                type="button"
+                onClick={() =>
+                  void downloadExportFile("/api/export/report/coco", "annotations.cleaned.json").catch((e) =>
+                    showToast(e instanceof Error ? e.message : "Lỗi tải xuống", "err"),
+                  )
+                }
+                className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-700 transition hover:bg-emerald-100 dark:border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-300 dark:hover:bg-emerald-500/25"
+              >
+                <Download className="h-3.5 w-3.5" /> COCO sạch
+              </button>
+            )}
           </div>
 
           <div className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-sm dark:border-slate-800 dark:bg-slate-900">
@@ -1352,9 +1530,20 @@ export default function App() {
       }
       return (
         <div className="space-y-5">
-          <h2 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
-            Duyệt nhóm trùng lặp
-          </h2>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h2 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
+              Duyệt nhóm trùng lặp
+            </h2>
+            {report.dry_run && report.to_quarantine > 0 && lastScanRequest && (
+              <button
+                type="button"
+                onClick={() => setPendingApply({ ...lastScanRequest, apply: true })}
+                className="inline-flex items-center gap-2 rounded-xl bg-orange-600 px-4 py-2 text-sm font-bold text-white shadow-sm transition hover:bg-orange-700"
+              >
+                <Archive className="h-4 w-4" /> Áp dụng Quarantine ({report.to_quarantine} ảnh)
+              </button>
+            )}
+          </div>
 
           <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
             <select
@@ -1453,7 +1642,7 @@ export default function App() {
           "Quét dataset hoặc mở report.json để kiểm tra các nhóm giống nhau nhưng khác class.",
         );
       }
-      const conflictGroups = report.groups.filter((g) => g.conflict);
+      const conflictGroups = (report.groups ?? []).filter((g) => g.conflict);
       return (
         <div className="space-y-5">
           <h2 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
@@ -1568,7 +1757,7 @@ export default function App() {
           {charts.length === 0 ? (
             emptyState(
               "Chưa có biểu đồ PNG",
-              "Chạy quét kèm tùy chọn 'Xuất biểu đồ PNG (--charts)' hoặc mở report.json có sẵn thư mục charts.",
+              "Chạy quét kèm tùy chọn 'Tạo biểu đồ thống kê PNG' hoặc mở báo cáo có sẵn thư mục charts.",
             )
           ) : (
             <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
@@ -1648,6 +1837,11 @@ export default function App() {
                 </li>
               ))}
             </ul>
+            {manifestEntries.length > 60 && (
+              <p className="mt-3 text-xs font-medium text-slate-500 dark:text-slate-400">
+                +{manifestEntries.length - 60} mục khác trong manifest.json.
+              </p>
+            )}
           </div>
         )}
       </div>
@@ -1694,10 +1888,16 @@ export default function App() {
           <div className="flex items-center gap-2.5">
             <button
               type="button"
-              onClick={() => setSidebarOpen((open) => !open)}
+              onClick={() => {
+                if (window.innerWidth < 768) {
+                  setMobileMenuOpen((open) => !open);
+                } else {
+                  setSidebarOpen((open) => !open);
+                }
+              }}
               title={sidebarOpen ? "Thu gọn thanh bên" : "Mở rộng thanh bên"}
               aria-label={sidebarOpen ? "Thu gọn thanh bên" : "Mở rộng thanh bên"}
-              className="hidden h-9 w-9 items-center justify-center rounded-xl text-slate-600 transition hover:bg-slate-100 md:inline-flex dark:text-slate-300 dark:hover:bg-slate-800"
+              className="inline-flex h-9 w-9 items-center justify-center rounded-xl text-slate-600 transition hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
             >
               <Menu className="h-5 w-5" />
             </button>
@@ -2275,10 +2475,79 @@ export default function App() {
           </div>
         )}
 
+        {/* Mobile Navigation Drawer (<768px) */}
+        {mobileMenuOpen && (
+          <div
+            className="fixed inset-0 z-50 flex md:hidden"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Menu điều hướng"
+          >
+            <div
+              className="fixed inset-0 bg-black/50 backdrop-blur-xs"
+              onClick={() => setMobileMenuOpen(false)}
+            />
+            <nav className="relative z-10 flex w-64 max-w-[80vw] flex-col gap-1 bg-white p-4 shadow-2xl dark:bg-slate-900">
+              <div className="mb-3 flex items-center justify-between border-b border-slate-100 pb-3 dark:border-slate-800">
+                <span className="text-sm font-extrabold text-slate-900 dark:text-white">VisionCleanse</span>
+                <button
+                  type="button"
+                  aria-label="Đóng menu"
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="rounded-lg p-1 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+                >
+                  <X className="h-5 w-5" />
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setSection("home");
+                  setMobileMenuOpen(false);
+                }}
+                className={`flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold ${
+                  section === "home"
+                    ? "bg-orange-600 text-white"
+                    : "text-slate-700 hover:bg-orange-50 dark:text-slate-200 dark:hover:bg-slate-800"
+                }`}
+              >
+                <Home className="h-4 w-4" /> Trang chủ
+              </button>
+              {SIDEBAR_ITEMS.map(({ id, label, icon: Icon }) => (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => {
+                    setSection(id);
+                    if (id === "dataset") setDatasetView("mine");
+                    setMobileMenuOpen(false);
+                  }}
+                  className={`flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold ${
+                    section === id
+                      ? "bg-orange-600 text-white"
+                      : "text-slate-700 hover:bg-orange-50 dark:text-slate-200 dark:hover:bg-slate-800"
+                  }`}
+                >
+                  <Icon className="h-4 w-4" /> {label}
+                </button>
+              ))}
+            </nav>
+          </div>
+        )}
+
         {/* Modal: Load report.json */}
         {loadModalOpen && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs">
-            <div className="w-full max-w-lg rounded-2xl bg-white p-6 shadow-2xl dark:bg-slate-900">
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Mở báo cáo report.json"
+            onClick={() => setLoadModalOpen(false)}
+          >
+            <div
+              className="w-full max-w-lg rounded-2xl bg-white p-6 shadow-2xl dark:bg-slate-900"
+              onClick={(e) => e.stopPropagation()}
+            >
               <div className="mb-4 flex items-center justify-between">
                 <h3 className="text-lg font-bold">Mở báo cáo report.json</h3>
                 <button type="button" onClick={() => setLoadModalOpen(false)}>
@@ -2314,8 +2583,17 @@ export default function App() {
 
         {/* Modal: Confirm Apply Quarantine */}
         {pendingApply && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs">
-            <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl dark:bg-slate-900">
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Xác nhận áp dụng Quarantine"
+            onClick={() => setPendingApply(null)}
+          >
+            <div
+              className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl dark:bg-slate-900"
+              onClick={(e) => e.stopPropagation()}
+            >
               <h3 className="text-lg font-bold text-slate-900 dark:text-white">
                 Xác nhận áp dụng Quarantine?
               </h3>
@@ -2349,8 +2627,17 @@ export default function App() {
 
         {/* Modal: Confirm Restore */}
         {confirmRestore && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs">
-            <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl dark:bg-slate-900">
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Khôi phục toàn bộ quarantine"
+            onClick={() => setConfirmRestore(false)}
+          >
+            <div
+              className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl dark:bg-slate-900"
+              onClick={(e) => e.stopPropagation()}
+            >
               <h3 className="text-lg font-bold">Khôi phục toàn bộ quarantine?</h3>
               <p className="mt-2 text-sm text-slate-600 dark:text-slate-300">
                 Tất cả file trong manifest.json sẽ được chuyển ngược về vị trí gốc.

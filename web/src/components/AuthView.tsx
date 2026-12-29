@@ -17,7 +17,7 @@ interface AuthViewProps {
   lang?: "vi" | "en";
   onLangChange?: (lang: "vi" | "en") => void;
   initialMode?: "login" | "register";
-  onAuthenticated: (auth: AuthResponse) => void;
+  onAuthenticated: (auth: AuthResponse, rememberMe: boolean) => void;
   onCancel?: () => void;
 }
 
@@ -180,10 +180,7 @@ export default function AuthView({
               password,
               display_name: displayName.trim(),
             });
-      if (!rememberMe) {
-        sessionStorage.setItem("vc_auth_token", auth.token);
-      }
-      onAuthenticated(auth);
+      onAuthenticated(auth, rememberMe);
     } catch (err) {
       setError(friendlyErrorMessage(err, en));
     } finally {

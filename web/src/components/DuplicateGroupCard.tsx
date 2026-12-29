@@ -141,6 +141,11 @@ export default function DuplicateGroupCard({ group, removalReasons, onZoom }: Pr
               <ImageTile key={p} path={p} role="kept" onZoom={onZoom} />
             ))}
           </div>
+          {group.kept.length > 12 && (
+            <p className="mt-2 text-xs font-medium text-slate-500 dark:text-slate-400">
+              +{group.kept.length - 12} ảnh khác trong nhóm (xem đầy đủ trong báo cáo tải về).
+            </p>
+          )}
         </div>
 
         {group.removed.length > 0 && (
@@ -159,6 +164,11 @@ export default function DuplicateGroupCard({ group, removalReasons, onZoom }: Pr
                 />
               ))}
             </div>
+            {group.removed.length > 12 && (
+              <p className="mt-2 text-xs font-medium text-slate-500 dark:text-slate-400">
+                +{group.removed.length - 12} ảnh khác chờ cách ly.
+              </p>
+            )}
           </div>
         )}
       </div>
