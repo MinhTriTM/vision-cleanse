@@ -209,6 +209,42 @@ class TestCoreSecurityAndValidation(unittest.TestCase):
         # Shared label must still be in place for the surviving image
         self.assertTrue((lbl_dir / "a.txt").exists())
 
+    def test_parse_data_yaml_bom_sparse_dict_quoted_comma_and_nested(self):
+        from vision_cleanse.utils import parse_data_yaml
+
+        yaml_file = self.tmp / "data.yaml"
+        yaml_file.write_text(
+            "\ufeffpath: ./root\n"
+            "meta:\n"
+            "  path: ./wrong_nested\n"
+            "training: images/train\n"
+            "names: {0: 'cat, wild', 2: bird}\n",
+            encoding="utf-8",
+        )
+        parsed = parse_data_yaml(yaml_file)
+        self.assertEqual(parsed["path"], "./root")
+        self.assertEqual(parsed["split_paths"]["train"], "images/train")
+        self.assertEqual(parsed["names"], ["cat, wild", "", "bird"])
+
+    def test_transparent_png_not_black_alpha_blank(self):
+        from PIL import Image
+        from vision_cleanse.extractors import is_blank
+
+        png = self.tmp / "alpha.png"
+        im = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
+        for x in range(10, 40):
+            for y in range(10, 40):
+                im.putpixel((x, y), (20, 20, 20, 255))
+        im.save(png)
+        # On white background, dark shape gives strong contrast (not blank)
+        self.assertFalse(is_blank(png))
+
+    def test_cli_fail_on_issues_exit_code_1(self):
+        bad_img = self.root / "images" / "train" / "corrupt.jpg"
+        bad_img.write_bytes(b"not an image")
+        code = cli_main([str(self.root), "--splits", "train", "--report-dir", str(self.tmp / "rep_ci"), "--fail-on-issues"])
+        self.assertEqual(code, 1)
+
 
 if __name__ == "__main__":
     unittest.main()

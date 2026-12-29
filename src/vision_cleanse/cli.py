@@ -55,6 +55,9 @@ def build_parser() -> argparse.ArgumentParser:
                         "(requires: pip install vision-cleanse[charts])")
     p.add_argument("--charts-dir", default=None,
                    help="Charts directory (default: <report-dir>/charts)")
+    p.add_argument("--fail-on-issues", action="store_true",
+                   help="Exit with code 1 for CI gates if dataset has health errors/warnings, "
+                        "label conflicts, or unreadable images")
     return p
 
 
@@ -150,6 +153,12 @@ def main(argv: list[str] | None = None) -> int:
                   f"{f['path']}{detail}")
         if len(health["findings"]) > 50:
             print(f"  ... +{len(health['findings']) - 50} more (see report.json)")
+    if args.fail_on_issues and (
+        not health["clean"]
+        or report["label_conflicts"] > 0
+        or len(report["images_unreadable"]) > 0
+    ):
+        return 1
     return 0
 
 

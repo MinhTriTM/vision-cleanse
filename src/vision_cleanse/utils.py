@@ -31,6 +31,41 @@ def _unquote(value: str) -> str:
     return value
 
 
+def _split_inline(text: str) -> list[str]:
+    """Split a YAML inline list/dict body on commas outside quotes."""
+    parts: list[str] = []
+    buf: list[str] = []
+    in_single = in_double = False
+    for i, ch in enumerate(text):
+        prev = text[i - 1] if i > 0 else ""
+        if ch == "'" and not in_double:
+            in_single = not in_single
+        elif ch == '"' and not in_single and prev != "\\":
+            in_double = not in_double
+        if ch == "," and not in_single and not in_double:
+            piece = "".join(buf).strip()
+            if piece:
+                parts.append(piece)
+            buf = []
+        else:
+            buf.append(ch)
+    tail = "".join(buf).strip()
+    if tail:
+        parts.append(tail)
+    return parts
+
+
+def _pairs_to_names(pairs: list[tuple[int, str]]) -> list[str]:
+    """Convert ``(class_id, name)`` pairs into an index-aligned list."""
+    if not pairs:
+        return []
+    max_id = max(k for k, _ in pairs)
+    out = [""] * (max_id + 1)
+    for k, v in pairs:
+        out[k] = v
+    return out
+
+
 def parse_data_yaml(path: str | Path) -> dict:
     """Parse the small subset of a YOLO ``data.yaml`` that we need.
 
@@ -38,7 +73,8 @@ def parse_data_yaml(path: str | Path) -> dict:
     "split_paths": {split: str}, "path": str | None}`` for
     ``train``/``val``/``test`` entries. ``names`` accepts the list
     form (block ``- name`` or inline ``[a, b]``) and the Ultralytics
-    dict form (block ``0: name`` or inline ``{0: name}``). ``path``
+    dict form (block ``0: name`` or inline ``{0: name}``). Sparse
+    dict IDs are padded with ``""`` so class IDs never shift. ``path``
     is the optional dataset base directory that ``train``/``val``/
     ``test`` are relative to. Everything else is ignored, and
     malformed input never raises: it just yields whatever could be
@@ -49,7 +85,7 @@ def parse_data_yaml(path: str | Path) -> dict:
     split_paths: dict[str, str] = {}
     path_base: str | None = None
     try:
-        lines = Path(path).read_text(encoding="utf-8").splitlines()
+        lines = Path(path).read_text(encoding="utf-8-sig").splitlines()
     except (OSError, UnicodeDecodeError):
         return {"names": None, "nc": None, "split_paths": {}, "path": None}
     i = 0
@@ -58,27 +94,36 @@ def parse_data_yaml(path: str | Path) -> dict:
         i += 1
         if not raw.strip():
             continue
+        # Only parse top-level keys (ignore nested mappings like meta.path).
+        if raw != raw.lstrip():
+            continue
         if ":" not in raw:
             continue
         key, _, val = raw.partition(":")
         key, val = key.strip(), val.strip()
         if key == "names":
             if val.startswith("[") and val.endswith("]"):
-                names = [_unquote(v) for v in val[1:-1].split(",") if v.strip()]
+                names = [_unquote(v) for v in _split_inline(val[1:-1]) if v.strip()]
             elif val.startswith("{") and val.endswith("}"):
                 pairs = []
-                for piece in val[1:-1].split(","):
+                for piece in _split_inline(val[1:-1]):
                     if ":" not in piece:
                         continue
                     k, _, v = piece.partition(":")
                     if k.strip().isdigit() and v.strip():
                         pairs.append((int(k.strip()), _unquote(v)))
-                names = [v for _, v in sorted(pairs)]
+                names = _pairs_to_names(pairs)
             else:
                 items = []
                 dict_items = []
                 while i < len(lines):
-                    item = _strip_yaml_comment(lines[i]).strip()
+                    raw_item = _strip_yaml_comment(lines[i]).rstrip()
+                    item = raw_item.strip()
+                    if not item:
+                        i += 1
+                        continue
+                    if raw_item == raw_item.lstrip() and not item.startswith("- "):
+                        break
                     if item.startswith("- "):
                         items.append(_unquote(item[2:]))
                         i += 1
@@ -89,7 +134,7 @@ def parse_data_yaml(path: str | Path) -> dict:
                             i += 1
                         else:
                             break
-                names = [v for _, v in sorted(dict_items)] if dict_items else items
+                names = _pairs_to_names(dict_items) if dict_items else items
         elif key == "nc":
             try:
                 nc = int(val)
@@ -97,8 +142,9 @@ def parse_data_yaml(path: str | Path) -> dict:
                 pass
         elif key == "path" and val:
             path_base = _unquote(val)
-        elif key in ("train", "val", "test", "validation") and val:
-            split_paths["val" if key == "validation" else key] = _unquote(val)
+        elif key in ("train", "val", "test", "validation", "training") and val:
+            canonical = "val" if key == "validation" else ("train" if key == "training" else key)
+            split_paths[canonical] = _unquote(val)
     if not names:
         names = None
     return {"names": names, "nc": nc, "split_paths": split_paths, "path": path_base}
@@ -253,9 +299,16 @@ def _rel_or_str(path: Path, root: Path) -> str:
 
 
 def _yolo_label_for(image_path: Path, split: str, layout: dict) -> Path:
-    """Label file for an image in YOLO mode (labels tree, else alongside)."""
+    """Label file for an image in YOLO mode (preserving nested subdirs)."""
     label_dir = layout["label_dirs"].get(split)
     if label_dir is not None:
+        idir = layout["image_dirs"].get(split)
+        if idir is not None:
+            try:
+                rel = image_path.relative_to(idir)
+                return label_dir / rel.with_suffix(".txt")
+            except ValueError:
+                pass
         return label_dir / (image_path.stem + ".txt")
     return image_path.with_suffix(".txt")
 

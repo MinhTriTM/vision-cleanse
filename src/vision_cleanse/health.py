@@ -96,12 +96,7 @@ def run_health_checks(
             add("corrupt", "error", p)
     for rec in usable:
         p = Path(rec["path"])
-        try:
-            with Image.open(p) as im:
-                gray = np.asarray(im.convert("L"), dtype=np.float64)
-        except Exception:  # noqa: BLE001, S112 - already reported as corrupt upstream
-            continue
-        if float(gray.std()) < 1.0:
+        if rec.get("blank"):
             add("blank", "warning", p, "std<1.0 (solid color)")
         w, h = rec.get("width", 0), rec.get("height", 0)
         if w and h and max(w, h) < min_size:
@@ -134,8 +129,10 @@ def run_health_checks(
         diag_lines = 0
         diag_malformed = 0
         diag_empty = 0
+        diag_paired = 0
         diag_unknown_ids: set[int] = set()
         diag_unknown_files = 0
+        max_bad_per_file = 20
         for lf in label_files:
             if root_resolved is not None and not _is_within(lf, root_resolved):
                 add("invalid_label", "warning", lf, "label outside dataset root skipped")
@@ -143,6 +140,7 @@ def run_health_checks(
             if lf not in expected:
                 add("orphan_label", "warning", lf)
                 continue
+            diag_paired += 1
             try:
                 lines = read_safe_text(lf, root_resolved=root_resolved).splitlines()
             except ValueError:
@@ -158,6 +156,7 @@ def run_health_checks(
                 continue
             diag_lines += len(content)
             file_unknown: set[int] = set()
+            file_bad = 0
             for i, ln in enumerate(content, start=1):
                 parts = ln.split()
                 ok = len(parts) == 5
@@ -169,14 +168,23 @@ def run_health_checks(
                     except ValueError:
                         ok = False
                 if not ok:
-                    add("invalid_label", "error", lf, f"line {i}: {ln.strip()[:60]}")
+                    file_bad += 1
                     diag_malformed += 1
+                    if file_bad <= max_bad_per_file:
+                        add("invalid_label", "error", lf, f"line {i}: {ln.strip()[:60]}")
                 elif names is not None and cls >= len(names):
                     # Valid 5-column row, but the class id has no name
                     # in data.yaml: a dialect mismatch (e.g. a dataset
                     # whose .txt ids run past the names list), not a
                     # corrupt line. Warn once per file, not per line.
                     file_unknown.add(cls)
+            if file_bad > max_bad_per_file:
+                add(
+                    "invalid_label",
+                    "error",
+                    lf,
+                    f"... +{file_bad - max_bad_per_file} more malformed lines",
+                )
             if file_unknown:
                 diag_unknown_ids.update(file_unknown)
                 diag_unknown_files += 1
@@ -189,11 +197,12 @@ def run_health_checks(
                 )
         diag = {
             "label_files": len(label_files),
+            "paired_label_files": diag_paired,
             "lines_scanned": diag_lines,
             "malformed_lines": diag_malformed,
             "empty_label_files": diag_empty,
-            "empty_label_rate": (diag_empty / len(label_files))
-            if label_files
+            "empty_label_rate": (diag_empty / diag_paired)
+            if diag_paired
             else None,
             "unknown_class_ids": sorted(diag_unknown_ids),
             "unknown_class_files": diag_unknown_files,
