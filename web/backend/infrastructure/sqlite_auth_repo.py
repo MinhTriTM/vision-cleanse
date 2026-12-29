@@ -12,6 +12,7 @@ import base64
 import contextlib
 import hashlib
 import hmac
+import re
 import secrets
 import sqlite3
 import threading
@@ -20,9 +21,16 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from web.backend.infrastructure.sqlite_profile_repo import SCHEMA_ORDER
+from web.backend.infrastructure.sqlite_profile_repo import SCHEMA_ORDER, SqliteProfileRepository
 
 SESSION_TTL_DAYS = 7
+_SCRYPT_N = 2**14
+_SCRYPT_R = 8
+_SCRYPT_P = 1
+_USERNAME_RE = re.compile(r"^[a-z0-9_-]{3,32}$")
+_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+_UTC_FMT = "%Y-%m-%d %H:%M:%S"
+_DUMMY_SALT = b"\x00" * 16
 
 
 class AuthError(Exception):
@@ -47,23 +55,56 @@ class AuthenticatedUser:
     avatar_url: str = ""
 
 
+def _utc_now_str(offset_days: int = 0) -> str:
+    return (datetime.now(timezone.utc) + timedelta(days=offset_days)).strftime(_UTC_FMT)
+
+
 def _hash_password(password: str) -> str:
     salt = secrets.token_bytes(16)
-    dk = hashlib.scrypt(password.encode("utf-8"), salt=salt, n=2**14, r=8, p=1, dklen=32)
-    return f"scrypt${base64.b64encode(salt).decode('ascii')}${base64.b64encode(dk).decode('ascii')}"
+    dk = hashlib.scrypt(
+        password.encode("utf-8"),
+        salt=salt,
+        n=_SCRYPT_N,
+        r=_SCRYPT_R,
+        p=_SCRYPT_P,
+        dklen=32,
+    )
+    salt_b64 = base64.b64encode(salt).decode("ascii")
+    dk_b64 = base64.b64encode(dk).decode("ascii")
+    return f"scrypt${_SCRYPT_N}${_SCRYPT_R}${_SCRYPT_P}${salt_b64}${dk_b64}"
 
 
 def _verify_password(password: str, stored_hash: str) -> bool:
     try:
-        algo, salt_b64, dk_b64 = stored_hash.split("$", 2)
-        if algo != "scrypt":
+        parts = stored_hash.split("$")
+        if parts[0] != "scrypt":
+            return False
+        if len(parts) == 6:
+            n, r, p = int(parts[1]), int(parts[2]), int(parts[3])
+            salt_b64, dk_b64 = parts[4], parts[5]
+        elif len(parts) == 3:
+            # Backward compatibility with legacy scrypt$<salt>$<dk> hashes
+            n, r, p = _SCRYPT_N, _SCRYPT_R, _SCRYPT_P
+            salt_b64, dk_b64 = parts[1], parts[2]
+        else:
             return False
         salt = base64.b64decode(salt_b64.encode("ascii"))
         expected = base64.b64decode(dk_b64.encode("ascii"))
-        actual = hashlib.scrypt(password.encode("utf-8"), salt=salt, n=2**14, r=8, p=1, dklen=len(expected))
+        actual = hashlib.scrypt(password.encode("utf-8"), salt=salt, n=n, r=r, p=p, dklen=len(expected))
         return hmac.compare_digest(actual, expected)
     except Exception:  # noqa: BLE001
         return False
+
+
+def _dummy_verify(password: str) -> None:
+    hashlib.scrypt(
+        password[:128].encode("utf-8"),
+        salt=_DUMMY_SALT,
+        n=_SCRYPT_N,
+        r=_SCRYPT_R,
+        p=_SCRYPT_P,
+        dklen=32,
+    )
 
 
 def _hash_token(raw_token: str) -> str:
@@ -83,17 +124,13 @@ class SqliteAuthRepository:
     def _connect(self) -> sqlite3.Connection:
         con = sqlite3.connect(str(self._db_path), timeout=10.0)
         con.row_factory = sqlite3.Row
+        con.execute("PRAGMA journal_mode = WAL;")
         con.execute("PRAGMA foreign_keys = ON;")
         return con
 
     def _init_schema(self) -> None:
-        with self._lock:
-            with contextlib.closing(self._connect()) as con:
-                for filename in SCHEMA_ORDER:
-                    sql_path = self._schema_dir / filename
-                    if sql_path.is_file():
-                        con.executescript(sql_path.read_text(encoding="utf-8"))
-                con.commit()
+        # Delegate to SqliteProfileRepository so column migrations always run first.
+        SqliteProfileRepository(self._db_path, self._schema_dir)
 
     def register(
         self,
@@ -107,12 +144,12 @@ class SqliteAuthRepository:
         mail = email.strip().lower()
         dname = display_name.strip() or uname
 
-        if len(uname) < 3 or len(uname) > 32 or not all(c.isalnum() or c in "_-" for c in uname):
-            raise AuthValidationError("Username phải từ 3–32 ký tự (chữ, số, '_', '-').")
-        if "@" not in mail or "." not in mail.split("@")[-1] or len(mail) > 160:
+        if not _USERNAME_RE.match(uname):
+            raise AuthValidationError("Username phải từ 3–32 ký tự (chữ không dấu, số, '_', '-').")
+        if not _EMAIL_RE.match(mail) or len(mail) > 160:
             raise AuthValidationError("Email không đúng định dạng.")
-        if len(password) < 8:
-            raise AuthValidationError("Mật khẩu phải có ít nhất 8 ký tự.")
+        if len(password) < 8 or len(password) > 128:
+            raise AuthValidationError("Mật khẩu phải từ 8 đến 128 ký tự.")
         if len(dname) > 80:
             raise AuthValidationError("Tên hiển thị không vượt quá 80 ký tự.")
 
@@ -120,7 +157,7 @@ class SqliteAuthRepository:
         pwd_hash = _hash_password(password)
         raw_token = secrets.token_urlsafe(32)
         token_hash = _hash_token(raw_token)
-        expires_at = (datetime.now(timezone.utc) + timedelta(days=SESSION_TTL_DAYS)).isoformat()
+        expires_at = _utc_now_str(SESSION_TTL_DAYS)
 
         with self._lock:
             with contextlib.closing(self._connect()) as con:
@@ -178,13 +215,21 @@ class SqliteAuthRepository:
                     (ident, ident),
                 ).fetchone()
 
-                if row is None or not _verify_password(password, row["password_hash"]):
+                if row is None:
+                    _dummy_verify(password)
+                    raise AuthError("Email/username hoặc mật khẩu không đúng.")
+                if len(password) > 128 or not _verify_password(password, row["password_hash"]):
                     raise AuthError("Email/username hoặc mật khẩu không đúng.")
 
                 raw_token = secrets.token_urlsafe(32)
                 token_hash = _hash_token(raw_token)
-                expires_at = (datetime.now(timezone.utc) + timedelta(days=SESSION_TTL_DAYS)).isoformat()
+                now_str = _utc_now_str()
+                expires_at = _utc_now_str(SESSION_TTL_DAYS)
 
+                con.execute(
+                    "DELETE FROM user_sessions WHERE user_id = ? AND replace(substr(expires_at, 1, 19), 'T', ' ') < ?",
+                    (row["id"], now_str),
+                )
                 con.execute(
                     "INSERT INTO user_sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)",
                     (token_hash, row["id"], expires_at),
@@ -205,10 +250,10 @@ class SqliteAuthRepository:
         )
 
     def get_user_by_token(self, raw_token: str) -> AuthenticatedUser | None:
-        if not raw_token:
+        if not raw_token or len(raw_token) > 512:
             return None
         token_hash = _hash_token(raw_token)
-        now_iso = datetime.now(timezone.utc).isoformat()
+        now_str = _utc_now_str()
         with self._lock:
             with contextlib.closing(self._connect()) as con:
                 row = con.execute(
@@ -223,7 +268,8 @@ class SqliteAuthRepository:
                 ).fetchone()
                 if row is None:
                     return None
-                if row["expires_at"] < now_iso:
+                exp_norm = str(row["expires_at"]).replace("T", " ")[:19]
+                if exp_norm < now_str:
                     con.execute("DELETE FROM user_sessions WHERE token_hash = ?", (token_hash,))
                     con.commit()
                     return None

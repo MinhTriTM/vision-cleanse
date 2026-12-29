@@ -367,10 +367,15 @@ CREATE INDEX IF NOT EXISTS idx_sessions_user_expires   ON user_sessions (user_id
 CREATE INDEX IF NOT EXISTS idx_datasets_public_feed    ON datasets (updated_at DESC, id DESC)
     WHERE visibility = 'public';
 CREATE INDEX IF NOT EXISTS idx_datasets_owner          ON datasets (owner_id, updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_dataset_access_user     ON dataset_access (user_id, dataset_id);
+CREATE INDEX IF NOT EXISTS idx_datasets_format         ON datasets (format);
+CREATE INDEX IF NOT EXISTS idx_dataset_tags_tag        ON dataset_tags (tag);
 -- Index hỗ trợ range scan SARGable trên occurred_at (không bọc hàm)
 CREATE INDEX IF NOT EXISTS idx_dataset_events_range    ON dataset_events (occurred_at, event_type, dataset_id);
 CREATE INDEX IF NOT EXISTS idx_scan_history_user_date  ON scan_history (user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_scan_findings_scan      ON scan_health_findings (scan_id, severity);
 CREATE INDEX IF NOT EXISTS idx_quarantine_user_status  ON quarantine_entries (user_id, status, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_audit_logs_actor        ON audit_logs (actor_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_notifications_unread    ON notifications (user_id, created_at DESC)
     WHERE is_read = FALSE;
 CREATE INDEX IF NOT EXISTS idx_posts_public_feed       ON posts (created_at DESC, id DESC)
@@ -400,9 +405,38 @@ INSERT INTO permissions (code, module, description) VALUES
     ('system:settings',    'system',     'Thay đổi cấu hình hệ thống & xem audit log')
 ON CONFLICT (code) DO NOTHING;
 
+INSERT INTO role_permissions (role_id, permission_code) VALUES
+    ('user', 'dataset:view'),
+    ('user', 'dataset:create'),
+    ('user', 'dataset:scan'),
+    ('user', 'dataset:edit_own'),
+    ('user', 'quarantine:apply'),
+    ('user', 'quarantine:restore'),
+    ('user', 'community:publish'),
+    ('moderator', 'dataset:view'),
+    ('moderator', 'dataset:create'),
+    ('moderator', 'dataset:scan'),
+    ('moderator', 'dataset:edit_own'),
+    ('moderator', 'dataset:edit_any'),
+    ('moderator', 'quarantine:apply'),
+    ('moderator', 'quarantine:restore'),
+    ('moderator', 'community:publish'),
+    ('moderator', 'community:moderate')
+ON CONFLICT DO NOTHING;
+
 INSERT INTO role_permissions (role_id, permission_code)
 SELECT 'admin', code FROM permissions
 ON CONFLICT DO NOTHING;
+
+INSERT INTO achievements (id, title, description, icon_name, badge_color) VALUES
+    ('dry-run-safe',     'Dry-run Safe',             'Hoàn thành phiên quét kiểm tra an toàn trước khi quarantine.', 'shield-check',     'from-orange-500 to-amber-400'),
+    ('clean-streak',     'Clean Streak',             'Duy trì hoạt động làm sạch dataset nhiều ngày liên tiếp.',    'sparkles',         'from-amber-400 to-yellow-300'),
+    ('contributor',      'Contributor',              'Đóng góp dataset hoặc preset cấu hình cho Cộng đồng.',         'award',            'from-orange-600 to-rose-400'),
+    ('dataset-pioneer',  'Người tiên phong Dataset', 'Chia sẻ bộ dữ liệu sạch, đầy đủ giấy phép lên Cộng đồng.',     'database',         'from-orange-500 to-orange-300'),
+    ('community-mentor', 'Cố vấn Cộng đồng',         'Viết hướng dẫn, chia sẻ preset và hỗ trợ thành viên.',         'heart-handshake',  'from-amber-500 to-orange-400'),
+    ('label-guardian',   'Người giữ chuẩn nhãn',     'Rà soát và xử lý chính xác các nhóm xung đột nhãn.',           'check-circle',     'from-emerald-500 to-teal-400'),
+    ('open-source-hero', 'Cống hiến mã nguồn mở',    'Đóng góp mã nguồn, benchmark hoặc báo lỗi cho VisionCleanse.',  'git-pull-request', 'from-rose-500 to-orange-400')
+ON CONFLICT (id) DO NOTHING;
 
 INSERT INTO cleaning_presets
     (id, author_id, title, tag, phash_threshold, dhash_threshold, near_mode, hash_algo, min_size, yolo_enabled, charts_enabled, is_public, sort_order)

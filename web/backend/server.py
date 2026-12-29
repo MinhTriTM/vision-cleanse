@@ -14,24 +14,29 @@ Security notes:
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
+import secrets
 import shutil
+import sqlite3
 import sys
 import tempfile
 import threading
 import time
 import uuid
 import zipfile
+import zlib
 from collections import defaultdict, deque
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any, Literal
 
-from fastapi import FastAPI, File, HTTPException, Query, Request, UploadFile
+from fastapi import FastAPI, File, HTTPException, Query, Request, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
+from starlette.concurrency import run_in_threadpool
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 SRC_DIR = REPO_ROOT / "src"
@@ -45,7 +50,7 @@ from web.backend.application.profile_service import (  # noqa: E402
     ProfileNotFoundError,
     ProfileService,
 )
-from web.backend.domain.profile import ProfileValidationError  # noqa: E402
+from web.backend.domain.profile import ProfileConflictError, ProfileValidationError  # noqa: E402
 from web.backend.infrastructure.sqlite_auth_repo import (  # noqa: E402
     AuthConflictError,
     AuthError,
@@ -82,17 +87,36 @@ app.add_middleware(
 # ------------------------------------------------------------------
 # Rate Limiting (sliding-window per client IP & route bucket, CWE-770)
 # ------------------------------------------------------------------
-class _SlidingWindowRateLimiter:
-    """Thread-safe in-memory rate limiter with zero external dependencies."""
+def _connect_db() -> sqlite3.Connection:
+    con = sqlite3.connect(str(DB_PATH), timeout=10.0)
+    con.row_factory = sqlite3.Row
+    con.execute("PRAGMA journal_mode = WAL;")
+    con.execute("PRAGMA foreign_keys = ON;")
+    return con
 
-    def __init__(self) -> None:
+
+def _escape_like(value: str) -> str:
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+class _SlidingWindowRateLimiter:
+    """Thread-safe in-memory rate limiter with stale-key eviction."""
+
+    def __init__(self, max_keys: int = 10_000) -> None:
         self._lock = threading.Lock()
+        self._max_keys = max_keys
         self._hits: dict[tuple[str, str], deque[float]] = defaultdict(deque)
+        self._last_prune = time.monotonic()
 
     def check(self, key: tuple[str, str], limit: int, window_sec: float) -> tuple[bool, int]:
         now = time.monotonic()
         cutoff = now - window_sec
         with self._lock:
+            if now - self._last_prune > 60.0 or len(self._hits) > self._max_keys:
+                stale = [k for k, q in self._hits.items() if not q or q[-1] <= now - 300.0]
+                for k in stale:
+                    del self._hits[k]
+                self._last_prune = now
             bucket = self._hits[key]
             while bucket and bucket[0] <= cutoff:
                 bucket.popleft()
@@ -114,6 +138,7 @@ _ROUTE_LIMITS: dict[str, tuple[int, float]] = {
     "/api/quarantine/restore": (5, 60.0),
     "/api/report/load": (20, 60.0),
     "/api/quarantine/manifest": (20, 60.0),
+    "/api/search": (60, 60.0),
 }
 _DEFAULT_LIMIT: tuple[int, float] = (120, 60.0)
 
@@ -139,10 +164,11 @@ async def rate_limit_middleware(request: Request, call_next):
 # Path Scope Restriction (Anti-Path-Traversal, CWE-22)
 # ------------------------------------------------------------------
 UPLOAD_BASE_DIR = Path(tempfile.gettempdir()) / "vision_cleanse_uploads"
+UPLOAD_TTL_SECONDS = 24 * 3600  # auto-clean extracted uploads older than 24 hours
 
 
 def _load_trusted_bases() -> tuple[Path, ...]:
-    bases = [REPO_ROOT.resolve(), UPLOAD_BASE_DIR.resolve()]
+    bases: list[Path] = []
     extra = os.environ.get("VISION_CLEANSE_ALLOWED_ROOTS", "")
     for item in extra.split(os.pathsep):
         raw = item.strip()
@@ -156,27 +182,55 @@ def _load_trusted_bases() -> tuple[Path, ...]:
 
 TRUSTED_BASES: tuple[Path, ...] = _load_trusted_bases()
 
-# In-memory session state tracking allowed roots for safe local image serving.
-_state: dict[str, Any] = {
-    "allowed_roots": set(),
-    "report": None,
-    "report_dir": None,
-    "quarantine_dir": None,
-    "manifest_path": None,
-}
+# Lock-protected per-user session state (prevents cross-user leakage).
+_session_lock = threading.Lock()
+_user_roots: dict[str, set[Path]] = defaultdict(set)
+_user_state: dict[str, dict[str, Any]] = {}
 
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif", ".tif", ".tiff"}
+SESSION_COOKIE_NAME = "vc_session"
 
 
-def _register_root(path: str | Path | None) -> None:
-    if not path:
+def _cleanup_expired_uploads() -> int:
+    """Remove upload session directories older than UPLOAD_TTL_SECONDS."""
+    if not UPLOAD_BASE_DIR.is_dir():
+        return 0
+    cutoff = time.time() - UPLOAD_TTL_SECONDS
+    removed = 0
+    for child in list(UPLOAD_BASE_DIR.iterdir()):
+        try:
+            if child.stat().st_mtime < cutoff:
+                shutil.rmtree(child, ignore_errors=True)
+                removed += 1
+        except OSError:
+            continue
+    return removed
+
+
+_cleanup_expired_uploads()
+
+
+def _register_root(path: str | Path | None, user_id: str) -> None:
+    if not path or not user_id:
         return
     try:
         resolved = Path(path).resolve()
         if resolved.exists():
-            _state["allowed_roots"].add(resolved)
+            with _session_lock:
+                _user_roots[user_id].add(resolved)
     except OSError:
         pass
+
+
+def _get_user_state(user_id: str) -> dict[str, Any]:
+    with _session_lock:
+        return dict(_user_state.get(user_id) or {})
+
+
+def _update_user_state(user_id: str, **updates: Any) -> None:
+    with _session_lock:
+        cur = _user_state.setdefault(user_id, {})
+        cur.update(updates)
 
 
 def _is_within_any(resolved: Path, roots: tuple[Path, ...] | set[Path]) -> bool:
@@ -189,8 +243,21 @@ def _is_within_any(resolved: Path, roots: tuple[Path, ...] | set[Path]) -> bool:
     return False
 
 
-def _assert_path_in_scope(raw_path: str | Path, *, label: str = "đường dẫn") -> Path:
-    """Resolve path and enforce it stays inside TRUSTED_BASES or session allowed_roots."""
+def _user_allowed_roots(user_id: str | None) -> tuple[set[Path], dict[str, Any]]:
+    if not user_id:
+        return set(), {}
+    with _session_lock:
+        return set(_user_roots.get(user_id, set())), dict(_user_state.get(user_id) or {})
+
+
+def _assert_path_in_scope(
+    raw_path: str | Path,
+    *,
+    label: str = "đường dẫn",
+    user_id: str | None = None,
+    is_admin: bool = False,
+) -> Path:
+    """Resolve path and enforce it stays inside TRUSTED_BASES or user's own session roots."""
     text = str(raw_path)
     if "\x00" in text:
         raise HTTPException(status_code=400, detail=f"{label} chứa ký tự không hợp lệ.")
@@ -198,8 +265,16 @@ def _assert_path_in_scope(raw_path: str | Path, *, label: str = "đường dẫn
         resolved = Path(text).resolve()
     except OSError as exc:
         raise HTTPException(status_code=400, detail=f"{label} không hợp lệ: {exc}") from exc
-    if _is_within_any(resolved, TRUSTED_BASES) or _is_within_any(resolved, _state["allowed_roots"]):
+    if _is_within_any(resolved, TRUSTED_BASES):
         return resolved
+    own_roots, _ = _user_allowed_roots(user_id)
+    if _is_within_any(resolved, own_roots):
+        return resolved
+    if is_admin:
+        with _session_lock:
+            all_roots = set().union(*_user_roots.values()) if _user_roots else set()
+        if _is_within_any(resolved, all_roots):
+            return resolved
     raise HTTPException(
         status_code=403,
         detail=(
@@ -209,15 +284,17 @@ def _assert_path_in_scope(raw_path: str | Path, *, label: str = "đường dẫn
     )
 
 
-def _is_allowed_path(target: Path) -> bool:
+def _is_allowed_path(target: Path, user_id: str, is_admin: bool = False) -> bool:
     try:
         resolved = target.resolve()
     except OSError:
         return False
-    if _is_within_any(resolved, TRUSTED_BASES) or _is_within_any(resolved, _state["allowed_roots"]):
+    if _is_within_any(resolved, TRUSTED_BASES):
         return True
-    # Also allow files explicitly referenced inside the currently loaded report
-    report = _state.get("report")
+    own_roots, state = _user_allowed_roots(user_id)
+    if _is_within_any(resolved, own_roots):
+        return True
+    report = state.get("report")
     if isinstance(report, dict):
         for g in report.get("groups", []):
             for p in (*g.get("kept", []), *g.get("removed", [])):
@@ -226,6 +303,10 @@ def _is_allowed_path(target: Path) -> bool:
                         return True
                 except OSError:
                     continue
+    if is_admin:
+        with _session_lock:
+            all_roots = set().union(*_user_roots.values()) if _user_roots else set()
+        return _is_within_any(resolved, all_roots)
     return False
 
 
@@ -274,21 +355,45 @@ class LoginRequest(BaseModel):
     password: str = Field(..., min_length=1, max_length=128)
 
 
-def _extract_bearer(request: Request) -> str:
+def _extract_token(request: Request) -> str:
     header = request.headers.get("Authorization", "")
     if header.lower().startswith("bearer "):
-        return header[7:].strip()
-    return ""
+        tok = header[7:].strip()
+        if tok:
+            return tok
+    return request.cookies.get(SESSION_COOKIE_NAME, "").strip()
+
+
+def _optional_auth(request: Request):
+    tok = _extract_token(request)
+    if not tok:
+        return None
+    return _auth_repo.get_user_by_token(tok)
 
 
 def _require_auth(request: Request):
-    user = _auth_repo.get_user_by_token(_extract_bearer(request))
+    user = _optional_auth(request)
     if user is None:
         raise HTTPException(
             status_code=401,
             detail="Vui lòng đăng nhập để thực hiện thao tác thêm/sửa/xóa.",
         )
     return user
+
+
+def _set_session_cookie(response: Response, token: str) -> None:
+    response.set_cookie(
+        key=SESSION_COOKIE_NAME,
+        value=token,
+        max_age=7 * 24 * 3600,
+        httponly=True,
+        samesite="lax",
+        path="/api",
+    )
+
+
+def _clear_session_cookie(response: Response) -> None:
+    response.delete_cookie(key=SESSION_COOKIE_NAME, path="/api")
 
 
 def _decorate_health(report: dict, lang: str = "vi") -> dict:
@@ -305,29 +410,75 @@ def _decorate_health(report: dict, lang: str = "vi") -> dict:
     return {**report, "health": {**health, "findings": enriched}}
 
 
-MAX_ZIP_BYTES = 500 * 1024 * 1024  # 500 MB safety limit for local uploads
+MAX_ZIP_BYTES = 500 * 1024 * 1024  # 500 MB compressed upload cap
+MAX_ZIP_FILES = 10_000
+MAX_UNCOMPRESSED_BYTES = 2 * 1024 * 1024 * 1024  # 2 GB uncompressed cap
+MAX_SINGLE_FILE_BYTES = 50 * 1024 * 1024  # 50 MB per extracted file
+MAX_ZIP_RATIO = 100
 
 
 def _safe_extract_zip(zip_path: Path, dest_dir: Path) -> int:
-    """Extract zip safely preventing Zip-Slip path traversal."""
+    """Extract zip safely preventing Zip-Slip, symlinks, and Zip-Bomb DoS."""
     dest_resolved = dest_dir.resolve()
     count = 0
+    total_written = 0
     with zipfile.ZipFile(zip_path, "r") as zf:
-        for member in zf.infolist():
-            member_path = (dest_dir / member.filename).resolve()
+        infos = zf.infolist()
+        if len(infos) > MAX_ZIP_FILES:
+            raise HTTPException(
+                status_code=400,
+                detail=f"File zip chứa quá nhiều tệp (tối đa {MAX_ZIP_FILES} tệp).",
+            )
+        for member in infos:
+            name = member.filename
+            if "\x00" in name or name.startswith(("/", "\\")) or (len(name) >= 2 and name[1] == ":"):
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"File zip chứa đường dẫn không an toàn: {name}",
+                )
+            # Reject symlinks / special POSIX file types inside zip
+            mode = (member.external_attr >> 16) & 0o170000
+            if mode == 0o120000:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"File zip chứa liên kết tượng trưng (symlink) không được phép: {name}",
+                )
+            if member.compress_size > 0 and member.file_size / member.compress_size > MAX_ZIP_RATIO:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Phát hiện tỉ lệ nén bất thường (nghi ngờ Zip-Bomb).",
+                )
+            member_path = (dest_dir / name).resolve()
             try:
                 member_path.relative_to(dest_resolved)
             except ValueError as exc:
                 raise HTTPException(
                     status_code=400,
-                    detail=f"File zip chứa đường dẫn không an toàn: {member.filename}",
+                    detail=f"File zip chứa đường dẫn không an toàn: {name}",
                 ) from exc
             if member.is_dir():
                 member_path.mkdir(parents=True, exist_ok=True)
             else:
                 member_path.parent.mkdir(parents=True, exist_ok=True)
+                file_written = 0
                 with zf.open(member, "r") as src, open(member_path, "wb") as dst:
-                    shutil.copyfileobj(src, dst)
+                    while True:
+                        chunk = src.read(1024 * 1024)
+                        if not chunk:
+                            break
+                        file_written += len(chunk)
+                        total_written += len(chunk)
+                        if file_written > MAX_SINGLE_FILE_BYTES:
+                            raise HTTPException(
+                                status_code=413,
+                                detail="Có tệp trong zip vượt quá giới hạn 50 MB sau giải nén.",
+                            )
+                        if total_written > MAX_UNCOMPRESSED_BYTES:
+                            raise HTTPException(
+                                status_code=413,
+                                detail="Tổng dung lượng giải nén vượt quá giới hạn 2 GB.",
+                            )
+                        dst.write(chunk)
                 count += 1
     return count
 
@@ -335,7 +486,8 @@ def _safe_extract_zip(zip_path: Path, dest_dir: Path) -> int:
 @app.post("/api/upload-zip")
 async def api_upload_zip(request: Request, file: UploadFile = File(...)) -> dict[str, Any]:
     """Accept a .zip dataset upload, extract safely, and return its root path."""
-    _require_auth(request)
+    user = _require_auth(request)
+    _cleanup_expired_uploads()
     filename = file.filename or "dataset.zip"
     if not filename.lower().endswith(".zip"):
         raise HTTPException(status_code=400, detail="Chỉ hỗ trợ tải lên file .zip.")
@@ -357,20 +509,24 @@ async def api_upload_zip(request: Request, file: UploadFile = File(...)) -> dict
                         detail="File zip vượt quá giới hạn 500 MB.",
                     )
                 out.write(chunk)
-        file_count = _safe_extract_zip(zip_path, extract_dir)
-    except zipfile.BadZipFile as exc:
+        file_count = await run_in_threadpool(_safe_extract_zip, zip_path, extract_dir)
+    except (zipfile.BadZipFile, zlib.error, RuntimeError) as exc:
         shutil.rmtree(session_dir, ignore_errors=True)
-        raise HTTPException(status_code=400, detail="File zip bị hỏng hoặc không hợp lệ.") from exc
+        raise HTTPException(status_code=400, detail="File zip bị hỏng, có mật khẩu hoặc không hợp lệ.") from exc
     except HTTPException:
         shutil.rmtree(session_dir, ignore_errors=True)
         raise
+    except Exception as exc:  # noqa: BLE001
+        shutil.rmtree(session_dir, ignore_errors=True)
+        raise HTTPException(status_code=500, detail="Không thể giải nén file zip.") from exc
     finally:
         zip_path.unlink(missing_ok=True)
 
     # Unwrap single top-level folder so dataset/train/... points straight to dataset
     children = [c for c in extract_dir.iterdir() if c.name != "__MACOSX"]
     dataset_root = children[0] if len(children) == 1 and children[0].is_dir() else extract_dir
-    _register_root(dataset_root)
+    _register_root(session_dir, user.id)
+    _register_root(dataset_root, user.id)
 
     return {
         "root": str(dataset_root),
@@ -384,41 +540,54 @@ def api_health() -> dict[str, Any]:
     return {
         "ok": True,
         "version": "0.3.0",
-        "has_report": _state["report"] is not None,
     }
 
 
 @app.get("/api/search")
 def api_search(
+    request: Request,
     q: str = Query(default="", max_length=120),
     limit: int = Query(default=6, ge=1, le=20),
 ) -> dict[str, Any]:
-    """Search ONLY public datasets and active users (parameterized queries)."""
-    import contextlib
-    import sqlite3
-
+    """Search ONLY public datasets (plus user's own/shared when signed in) and active users."""
     keyword = q.strip()
     if not keyword:
         return {"datasets": [], "users": []}
 
-    like = f"%{keyword}%"
-    with contextlib.closing(sqlite3.connect(str(DB_PATH), timeout=10.0)) as con:
-        con.row_factory = sqlite3.Row
-        ds_rows = con.execute(
-            """
-            SELECT id, title, format, author, version
-            FROM datasets
-            WHERE title LIKE ? OR description LIKE ? OR author LIKE ?
-            ORDER BY updated_at DESC
-            LIMIT ?
-            """,
-            (like, like, like, limit),
-        ).fetchall()
+    user = _optional_auth(request)
+    like = f"%{_escape_like(keyword)}%"
+    with contextlib.closing(_connect_db()) as con:
+        if user is not None:
+            ds_rows = con.execute(
+                """
+                SELECT DISTINCT d.id, d.title, d.format, d.author, d.version, d.visibility
+                FROM datasets d
+                LEFT JOIN dataset_access da ON da.dataset_id = d.id AND da.user_id = ?
+                WHERE (d.visibility = 'public' OR d.owner_id = ? OR da.user_id IS NOT NULL)
+                  AND (d.title LIKE ? ESCAPE '\\' OR d.description LIKE ? ESCAPE '\\' OR d.author LIKE ? ESCAPE '\\')
+                ORDER BY d.updated_at DESC
+                LIMIT ?
+                """,
+                (user.id, user.id, like, like, like, limit),
+            ).fetchall()
+        else:
+            ds_rows = con.execute(
+                """
+                SELECT id, title, format, author, version, visibility
+                FROM datasets
+                WHERE visibility = 'public'
+                  AND (title LIKE ? ESCAPE '\\' OR description LIKE ? ESCAPE '\\' OR author LIKE ? ESCAPE '\\')
+                ORDER BY updated_at DESC
+                LIMIT ?
+                """,
+                (like, like, like, limit),
+            ).fetchall()
         user_rows = con.execute(
             """
             SELECT id, username, display_name, role
             FROM users
-            WHERE status = 'active' AND (username LIKE ? OR display_name LIKE ?)
+            WHERE status = 'active'
+              AND (username LIKE ? ESCAPE '\\' OR display_name LIKE ? ESCAPE '\\')
             ORDER BY username ASC
             LIMIT ?
             """,
@@ -433,6 +602,7 @@ def api_search(
                 "format": r["format"],
                 "author": r["author"],
                 "version": r["version"],
+                "visibility": r["visibility"],
             }
             for r in ds_rows
         ],
@@ -456,9 +626,6 @@ def api_community_datasets(
     fmt: str = Query(default="all", alias="format", max_length=32),
 ) -> dict[str, Any]:
     """Keyset/cursor-paginated public dataset listing for infinite scroll."""
-    import contextlib
-    import sqlite3
-
     where_clauses: list[str] = ["d.visibility = 'public'"]
     params: list[Any] = []
 
@@ -472,8 +639,10 @@ def api_community_datasets(
         params.append(fmt.strip())
 
     if q.strip():
-        like = f"%{q.strip()}%"
-        where_clauses.append("(d.title LIKE ? OR d.description LIKE ? OR d.author LIKE ?)")
+        like = f"%{_escape_like(q.strip())}%"
+        where_clauses.append(
+            "(d.title LIKE ? ESCAPE '\\' OR d.description LIKE ? ESCAPE '\\' OR d.author LIKE ? ESCAPE '\\')"
+        )
         params.extend([like, like, like])
 
     sql = f"""
@@ -481,8 +650,7 @@ def api_community_datasets(
                d.samples_count, d.size_bytes, d.format, d.author, d.version,
                d.updated_at, d.license, d.is_labeled, d.missing_rate, d.quality_score,
                d.downloads_count, d.stars_count, d.notebooks_count,
-               d.source_path, d.report_path,
-               COALESCE(GROUP_CONCAT(t.tag, ','), '') AS tags_csv
+               COALESCE(GROUP_CONCAT(t.tag, '||'), '') AS tags_joined
         FROM datasets d
         LEFT JOIN dataset_tags t ON t.dataset_id = d.id
         WHERE {' AND '.join(where_clauses)}
@@ -492,8 +660,7 @@ def api_community_datasets(
     """
     params.append(limit + 1)
 
-    with contextlib.closing(sqlite3.connect(str(DB_PATH), timeout=10.0)) as con:
-        con.row_factory = sqlite3.Row
+    with contextlib.closing(_connect_db()) as con:
         rows = con.execute(sql, params).fetchall()
 
     has_more = len(rows) > limit
@@ -503,14 +670,14 @@ def api_community_datasets(
             "id": r["id"],
             "title": r["title"],
             "description": r["description"],
-            "thumbnailUrl": r["thumbnail_url"] or undefined_none(),
+            "thumbnailUrl": r["thumbnail_url"] or None,
             "thumbnailGradient": r["thumbnail_gradient"] or "from-orange-500 via-orange-400 to-amber-200",
             "samplesCount": f"{int(r['samples_count']):,}".replace(",", ".") + " ảnh",
             "sizeLabel": _format_bytes(int(r["size_bytes"])),
             "format": r["format"],
-            "tags": [t for t in str(r["tags_csv"]).split(",") if t],
+            "tags": [t for t in str(r["tags_joined"]).split("||") if t],
             "author": r["author"],
-            "updatedAt": r["updated_at"][:10],
+            "updatedAt": str(r["updated_at"])[:10],
             "version": r["version"],
             "license": r["license"],
             "labeled": bool(r["is_labeled"]),
@@ -519,9 +686,6 @@ def api_community_datasets(
             "downloads": int(r["downloads_count"]),
             "stars": int(r["stars_count"]),
             "notebooks": int(r["notebooks_count"]),
-            "source_path": r["source_path"],
-            "path": r["source_path"],
-            "reportPath": r["report_path"],
             "visibility": "public",
         }
         for r in page_rows
@@ -534,20 +698,13 @@ def api_community_datasets(
     return {"items": items, "next_cursor": next_cursor, "has_more": has_more}
 
 
-def undefined_none() -> None:
-    return None
-
-
 class DatasetVisibilityRequest(BaseModel):
     visibility: Literal["private", "public"]
 
 
 @app.get("/api/datasets/mine")
 def api_my_datasets(request: Request) -> dict[str, Any]:
-    """Return datasets owned by the authenticated user."""
-    import contextlib
-    import sqlite3
-
+    """Return datasets owned by or shared with the authenticated user."""
     user = _require_auth(request)
     sql = """
         SELECT d.id, d.title, d.description, d.thumbnail_url, d.thumbnail_gradient,
@@ -556,7 +713,7 @@ def api_my_datasets(request: Request) -> dict[str, Any]:
                d.downloads_count, d.stars_count, d.notebooks_count,
                d.source_path, d.report_path, d.visibility,
                CASE WHEN d.owner_id = ? THEN 'owner' ELSE COALESCE(da.access_level, 'viewer') END AS access_level,
-               COALESCE(GROUP_CONCAT(t.tag, ','), '') AS tags_csv
+               COALESCE(GROUP_CONCAT(t.tag, '||'), '') AS tags_joined
         FROM datasets d
         LEFT JOIN dataset_tags t ON t.dataset_id = d.id
         LEFT JOIN dataset_access da ON da.dataset_id = d.id AND da.user_id = ?
@@ -564,8 +721,7 @@ def api_my_datasets(request: Request) -> dict[str, Any]:
         GROUP BY d.id
         ORDER BY d.updated_at DESC, d.id DESC
     """
-    with contextlib.closing(sqlite3.connect(str(DB_PATH), timeout=10.0)) as con:
-        con.row_factory = sqlite3.Row
+    with contextlib.closing(_connect_db()) as con:
         rows = con.execute(sql, (user.id, user.id, user.id)).fetchall()
 
     items = [
@@ -573,12 +729,12 @@ def api_my_datasets(request: Request) -> dict[str, Any]:
             "id": r["id"],
             "title": r["title"],
             "description": r["description"],
-            "thumbnailUrl": r["thumbnail_url"] or undefined_none(),
+            "thumbnailUrl": r["thumbnail_url"] or None,
             "thumbnailGradient": r["thumbnail_gradient"] or "from-orange-500 via-orange-400 to-amber-200",
             "samplesCount": f"{int(r['samples_count']):,}".replace(",", ".") + " ảnh",
             "sizeLabel": _format_bytes(int(r["size_bytes"])),
             "format": r["format"],
-            "tags": [t for t in str(r["tags_csv"]).split(",") if t],
+            "tags": [t for t in str(r["tags_joined"]).split("||") if t],
             "author": r["author"],
             "updatedAt": str(r["updated_at"])[:10],
             "version": r["version"],
@@ -589,7 +745,6 @@ def api_my_datasets(request: Request) -> dict[str, Any]:
             "downloads": int(r["downloads_count"]),
             "stars": int(r["stars_count"]),
             "notebooks": int(r["notebooks_count"]),
-            "path": r["source_path"],
             "reportPath": r["report_path"],
             "visibility": r["visibility"] if r["visibility"] in ("private", "public") else "private",
             "accessLevel": r["access_level"],
@@ -606,12 +761,8 @@ def api_update_dataset_visibility(
     request: Request,
 ) -> dict[str, Any]:
     """Toggle a personal dataset between private and public (owner or admin only)."""
-    import contextlib
-    import sqlite3
-
     user = _require_auth(request)
-    with contextlib.closing(sqlite3.connect(str(DB_PATH), timeout=10.0)) as con:
-        con.row_factory = sqlite3.Row
+    with contextlib.closing(_connect_db()) as con:
         row = con.execute(
             "SELECT id, owner_id FROM datasets WHERE id = ?",
             (dataset_id,),
@@ -639,12 +790,8 @@ class ShareDatasetRequest(BaseModel):
 @app.get("/api/datasets/{dataset_id}/shares")
 def api_list_dataset_shares(dataset_id: str, request: Request) -> dict[str, Any]:
     """List accounts that a dataset is shared with (owner or admin only)."""
-    import contextlib
-    import sqlite3
-
     user = _require_auth(request)
-    with contextlib.closing(sqlite3.connect(str(DB_PATH), timeout=10.0)) as con:
-        con.row_factory = sqlite3.Row
+    with contextlib.closing(_connect_db()) as con:
         ds = con.execute("SELECT id, owner_id FROM datasets WHERE id = ?", (dataset_id,)).fetchone()
         if ds is None:
             raise HTTPException(status_code=404, detail="Không tìm thấy dataset.")
@@ -681,15 +828,9 @@ def api_share_dataset(
     request: Request,
 ) -> dict[str, Any]:
     """Share a dataset with another active account by username or email."""
-    import contextlib
-    import json
-    import secrets as _secrets
-    import sqlite3
-
     user = _require_auth(request)
     ident = req.identifier.strip().lower()
-    with contextlib.closing(sqlite3.connect(str(DB_PATH), timeout=10.0)) as con:
-        con.row_factory = sqlite3.Row
+    with contextlib.closing(_connect_db()) as con:
         ds = con.execute("SELECT id, owner_id FROM datasets WHERE id = ?", (dataset_id,)).fetchone()
         if ds is None:
             raise HTTPException(status_code=404, detail="Không tìm thấy dataset.")
@@ -726,7 +867,7 @@ def api_share_dataset(
             VALUES (?, ?, 'dataset:share', 'dataset', ?, ?)
             """,
             (
-                f"aud-{_secrets.token_hex(6)}",
+                f"aud-{secrets.token_hex(6)}",
                 user.id,
                 dataset_id,
                 json.dumps({"target_user_id": target["id"], "access_level": req.access_level}),
@@ -748,31 +889,27 @@ def api_revoke_dataset_share(
     request: Request,
 ) -> dict[str, Any]:
     """Revoke shared access to a dataset from an account."""
-    import contextlib
-    import json
-    import secrets as _secrets
-    import sqlite3
-
     user = _require_auth(request)
-    with contextlib.closing(sqlite3.connect(str(DB_PATH), timeout=10.0)) as con:
-        con.row_factory = sqlite3.Row
+    with contextlib.closing(_connect_db()) as con:
         ds = con.execute("SELECT id, owner_id FROM datasets WHERE id = ?", (dataset_id,)).fetchone()
         if ds is None:
             raise HTTPException(status_code=404, detail="Không tìm thấy dataset.")
         if ds["owner_id"] != user.id and user.role != "admin":
             raise HTTPException(status_code=403, detail="Chỉ chủ sở hữu mới có thể thu hồi quyền chia sẻ.")
 
-        con.execute(
+        cur = con.execute(
             "DELETE FROM dataset_access WHERE dataset_id = ? AND user_id = ?",
             (dataset_id, target_user_id),
         )
+        if cur.rowcount == 0:
+            raise HTTPException(status_code=404, detail="Người dùng này không có trong danh sách chia sẻ.")
         con.execute(
             """
             INSERT INTO audit_logs (id, actor_id, action, target_type, target_id, detail_json)
             VALUES (?, ?, 'dataset:unshare', 'dataset', ?, ?)
             """,
             (
-                f"aud-{_secrets.token_hex(6)}",
+                f"aud-{secrets.token_hex(6)}",
                 user.id,
                 dataset_id,
                 json.dumps({"target_user_id": target_user_id}),
@@ -793,7 +930,7 @@ def _format_bytes(num_bytes: int) -> str:
 
 
 @app.post("/api/auth/register", status_code=201)
-def api_auth_register(req: RegisterRequest) -> dict[str, Any]:
+def api_auth_register(req: RegisterRequest, response: Response) -> dict[str, Any]:
     try:
         token, user = _auth_repo.register(
             username=req.username,
@@ -805,39 +942,47 @@ def api_auth_register(req: RegisterRequest) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except AuthConflictError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+    _set_session_cookie(response, token)
     return {"token": token, "user": asdict(user)}
 
 
 @app.post("/api/auth/login")
-def api_auth_login(req: LoginRequest) -> dict[str, Any]:
+def api_auth_login(req: LoginRequest, response: Response) -> dict[str, Any]:
     try:
         token, user = _auth_repo.login(identifier=req.identifier, password=req.password)
     except AuthError as exc:
         raise HTTPException(status_code=401, detail=str(exc)) from exc
+    _set_session_cookie(response, token)
     return {"token": token, "user": asdict(user)}
 
 
 @app.post("/api/auth/logout")
-def api_auth_logout(request: Request) -> dict[str, Any]:
-    _auth_repo.logout(_extract_bearer(request))
+def api_auth_logout(request: Request, response: Response) -> dict[str, Any]:
+    _auth_repo.logout(_extract_token(request))
+    _clear_session_cookie(response)
     return {"ok": True}
 
 
 @app.get("/api/auth/me")
 def api_auth_me(request: Request) -> dict[str, Any]:
-    user = _auth_repo.get_user_by_token(_extract_bearer(request))
+    user = _optional_auth(request)
     if user is None:
         raise HTTPException(status_code=401, detail="Phiên đăng nhập không hợp lệ hoặc đã hết hạn.")
     return asdict(user)
 
 
 @app.get("/api/profiles/{user_id}")
-def api_get_profile(user_id: str) -> dict[str, Any]:
+def api_get_profile(user_id: str, request: Request) -> dict[str, Any]:
+    viewer = _optional_auth(request)
     try:
         profile = _profile_service.get_profile(user_id)
     except ProfileNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
-    return asdict(profile)
+    payload = asdict(profile)
+    # Hide personal email from non-owners
+    if viewer is None or (viewer.id != user_id and viewer.role != "admin"):
+        payload["email"] = ""
+    return payload
 
 
 @app.put("/api/profiles/{user_id}")
@@ -845,6 +990,12 @@ def api_update_profile(user_id: str, req: UpdateProfileRequest, request: Request
     current_user = _require_auth(request)
     if current_user.id != user_id and current_user.role != "admin":
         raise HTTPException(status_code=403, detail="Bạn chỉ có thể chỉnh sửa hồ sơ của chính mình.")
+    # Prevent pointing avatar_url at another user's uploaded file
+    if req.avatar_url and req.avatar_url.startswith("/api/avatars/avt_"):
+        safe_uid = "".join(c for c in user_id if c.isalnum() or c in "_-")[:32] or "user"
+        fname = req.avatar_url.rsplit("/", 1)[-1]
+        if not fname.startswith(f"avt_{safe_uid}_") and current_user.role != "admin":
+            raise HTTPException(status_code=403, detail="Bạn không thể dùng ảnh đại diện đã tải lên của tài khoản khác.")
     try:
         updated = _profile_service.update_profile(
             user_id,
@@ -856,6 +1007,8 @@ def api_update_profile(user_id: str, req: UpdateProfileRequest, request: Request
         )
     except ProfileValidationError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except ProfileConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except ProfileNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     return asdict(updated)
@@ -887,23 +1040,37 @@ async def api_upload_avatar(user_id: str, file: UploadFile, request: Request) ->
     ext = _detect_image_ext(data)
     if ext is None:
         raise HTTPException(status_code=400, detail="Chỉ hỗ trợ ảnh PNG, JPG hoặc WebP hợp lệ.")
+    # Verify profile exists BEFORE writing image file to disk
+    try:
+        existing = _profile_service.get_profile(user_id)
+    except ProfileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
     safe_uid = "".join(c for c in user_id if c.isalnum() or c in "_-")[:32] or "user"
-    import secrets as _secrets
-    filename = f"avt_{safe_uid}_{_secrets.token_hex(6)}{ext}"
+    filename = f"avt_{safe_uid}_{secrets.token_hex(6)}{ext}"
     dest = (AVATARS_DIR / filename).resolve()
     if AVATARS_DIR.resolve() not in dest.parents:
         raise HTTPException(status_code=400, detail="Tên tệp không hợp lệ.")
     dest.write_bytes(data)
     avatar_url = f"/api/avatars/{filename}"
-    existing = _profile_service.get_profile(user_id)
-    _profile_service.update_profile(
-        user_id,
-        display_name=existing.display_name,
-        bio=existing.bio,
-        location=existing.location,
-        email=existing.email,
-        avatar_url=avatar_url,
-    )
+    try:
+        _profile_service.update_profile(
+            user_id,
+            display_name=existing.display_name,
+            bio=existing.bio,
+            location=existing.location,
+            email=existing.email,
+            avatar_url=avatar_url,
+        )
+    except Exception:
+        dest.unlink(missing_ok=True)
+        raise
+    # Best-effort cleanup of previous uploaded avatar file
+    prev_avt = existing.avatar_url or ""
+    if prev_avt.startswith(f"/api/avatars/avt_{safe_uid}_"):
+        prev_file = (AVATARS_DIR / prev_avt.rsplit("/", 1)[-1]).resolve()
+        if AVATARS_DIR.resolve() in prev_file.parents and prev_file != dest:
+            prev_file.unlink(missing_ok=True)
     return {"avatar_url": avatar_url}
 
 
@@ -914,33 +1081,54 @@ def api_get_avatar(filename: str) -> FileResponse:
     target = (AVATARS_DIR / filename).resolve()
     if AVATARS_DIR.resolve() not in target.parents or not target.is_file():
         raise HTTPException(status_code=404, detail="Không tìm thấy ảnh đại diện.")
-    return FileResponse(str(target))
+    return FileResponse(str(target), headers={"X-Content-Type-Options": "nosniff"})
 
 
 @app.post("/api/scan")
 def api_scan(req: ScanRequest, request: Request) -> dict[str, Any]:
-    _require_auth(request)
-    root_path = _assert_path_in_scope(req.root, label="thư mục dataset")
+    user = _require_auth(request)
+    is_admin = user.role == "admin"
+    root_path = _assert_path_in_scope(
+        req.root, label="thư mục dataset", user_id=user.id, is_admin=is_admin
+    )
     if not root_path.is_dir():
         raise HTTPException(status_code=400, detail=f"Thư mục dataset không tồn tại: {req.root}")
     if not req.splits:
         raise HTTPException(status_code=400, detail="Cần chọn ít nhất một split (train/val/test).")
+    for sp in req.splits:
+        if not sp or "/" in sp or "\\" in sp or ".." in sp or "\x00" in sp:
+            raise HTTPException(status_code=400, detail=f"Tên split không hợp lệ: {sp}")
 
     report_dir_path = (
-        _assert_path_in_scope(req.report_dir, label="thư mục báo cáo")
+        _assert_path_in_scope(
+            req.report_dir, label="thư mục báo cáo", user_id=user.id, is_admin=is_admin
+        )
         if req.report_dir
         else root_path / "vision_cleanse_report"
     )
     report_dir = str(report_dir_path)
     charts_dir = str(report_dir_path / "charts") if req.charts else None
     coco = (
-        str(_assert_path_in_scope(req.coco_path.strip(), label="file COCO JSON"))
+        str(
+            _assert_path_in_scope(
+                req.coco_path.strip(), label="file COCO JSON", user_id=user.id, is_admin=is_admin
+            )
+        )
         if req.coco_path and req.coco_path.strip()
         else None
     )
     qdir = (
-        str(_assert_path_in_scope(req.quarantine_dir.strip(), label="thư mục quarantine"))
+        str(
+            _assert_path_in_scope(
+                req.quarantine_dir.strip(),
+                label="thư mục quarantine",
+                user_id=user.id,
+                is_admin=is_admin,
+            )
+        )
         if req.quarantine_dir and req.quarantine_dir.strip()
+        else str(root_path.parent / f"{root_path.name}_quarantine")
+        if req.apply
         else None
     )
 
@@ -961,20 +1149,23 @@ def api_scan(req: ScanRequest, request: Request) -> dict[str, Any]:
             yolo=True if req.yolo else None,
             charts_dir=charts_dir,
         )
+    except (FileNotFoundError, NotADirectoryError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:  # noqa: BLE001
-        raise HTTPException(status_code=500, detail=str(exc)) from exc
+        raise HTTPException(status_code=500, detail="Lỗi trong quá trình phân tích dataset.") from exc
 
-    _register_root(root_path)
-    _register_root(report_dir)
+    _register_root(root_path, user.id)
+    _register_root(report_dir, user.id)
+    state_updates: dict[str, Any] = {"report_dir": report_dir}
     if "quarantine_dir" in report:
-        _register_root(report["quarantine_dir"])
-        _state["quarantine_dir"] = report["quarantine_dir"]
+        _register_root(report["quarantine_dir"], user.id)
+        state_updates["quarantine_dir"] = report["quarantine_dir"]
     if "manifest" in report:
-        _state["manifest_path"] = report["manifest"]
+        state_updates["manifest_path"] = report["manifest"]
 
     decorated = _decorate_health(report, req.lang)
-    _state["report"] = decorated
-    _state["report_dir"] = report_dir
+    state_updates["report"] = decorated
+    _update_user_state(user.id, **state_updates)
 
     charts_list = _list_charts(Path(report_dir) / "charts")
     return {
@@ -985,27 +1176,38 @@ def api_scan(req: ScanRequest, request: Request) -> dict[str, Any]:
 
 
 @app.post("/api/report/load")
-def api_load_report(req: LoadReportRequest) -> dict[str, Any]:
-    path = _assert_path_in_scope(req.path, label="file báo cáo")
+def api_load_report(req: LoadReportRequest, request: Request) -> dict[str, Any]:
+    user = _require_auth(request)
+    is_admin = user.role == "admin"
+    path = _assert_path_in_scope(
+        req.path, label="file báo cáo", user_id=user.id, is_admin=is_admin
+    )
     if path.suffix.lower() != ".json":
         raise HTTPException(status_code=400, detail="Chỉ cho phép mở file .json.")
     if not path.is_file():
-        raise HTTPException(status_code=404, detail=f"Không tìm thấy file báo cáo: {req.path}")
+        raise HTTPException(status_code=404, detail="Không tìm thấy file báo cáo.")
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
     except Exception as exc:  # noqa: BLE001
-        raise HTTPException(status_code=400, detail=f"File JSON không hợp lệ: {exc}") from exc
+        raise HTTPException(status_code=400, detail="File JSON báo cáo không hợp lệ.") from exc
 
-    _register_root(path.parent)
+    _register_root(path.parent, user.id)
+    state_updates: dict[str, Any] = {"report_dir": str(path.parent)}
     if isinstance(data, dict) and data.get("quarantine_dir"):
-        _register_root(data["quarantine_dir"])
-        _state["quarantine_dir"] = data["quarantine_dir"]
+        validated_q = _assert_path_in_scope(
+            data["quarantine_dir"], label="thư mục quarantine", user_id=user.id, is_admin=is_admin
+        )
+        _register_root(validated_q, user.id)
+        state_updates["quarantine_dir"] = str(validated_q)
     if isinstance(data, dict) and data.get("manifest"):
-        _state["manifest_path"] = data["manifest"]
+        validated_m = _assert_path_in_scope(
+            data["manifest"], label="manifest.json", user_id=user.id, is_admin=is_admin
+        )
+        state_updates["manifest_path"] = str(validated_m)
 
     decorated = _decorate_health(data, "vi") if isinstance(data, dict) else data
-    _state["report"] = decorated
-    _state["report_dir"] = str(path.parent)
+    state_updates["report"] = decorated
+    _update_user_state(user.id, **state_updates)
     charts_list = _list_charts(path.parent / "charts")
     return {
         "report": decorated,
@@ -1021,11 +1223,14 @@ def _list_charts(charts_dir: Path) -> list[str]:
 
 
 @app.get("/api/charts")
-def api_charts(report_dir: str | None = Query(default=None)) -> dict[str, Any]:
+def api_charts(request: Request, report_dir: str | None = Query(default=None)) -> dict[str, Any]:
+    user = _require_auth(request)
+    is_admin = user.role == "admin"
+    state = _get_user_state(user.id)
     target = (
-        _assert_path_in_scope(report_dir, label="thư mục báo cáo")
+        _assert_path_in_scope(report_dir, label="thư mục báo cáo", user_id=user.id, is_admin=is_admin)
         if report_dir
-        else (Path(_state["report_dir"]) if _state["report_dir"] else None)
+        else (Path(state["report_dir"]) if state.get("report_dir") else None)
     )
     if not target:
         return {"dir": None, "files": []}
@@ -1034,13 +1239,20 @@ def api_charts(report_dir: str | None = Query(default=None)) -> dict[str, Any]:
 
 
 @app.get("/api/chart/{filename}")
-def api_get_chart(filename: str, report_dir: str | None = Query(default=None)) -> FileResponse:
+def api_get_chart(
+    filename: str,
+    request: Request,
+    report_dir: str | None = Query(default=None),
+) -> FileResponse:
+    user = _require_auth(request)
+    is_admin = user.role == "admin"
     if "/" in filename or "\\" in filename or ".." in filename:
         raise HTTPException(status_code=400, detail="Tên file không hợp lệ.")
+    state = _get_user_state(user.id)
     base = (
-        _assert_path_in_scope(report_dir, label="thư mục báo cáo")
+        _assert_path_in_scope(report_dir, label="thư mục báo cáo", user_id=user.id, is_admin=is_admin)
         if report_dir
-        else (Path(_state["report_dir"]) if _state["report_dir"] else None)
+        else (Path(state["report_dir"]) if state.get("report_dir") else None)
     )
     if not base:
         raise HTTPException(status_code=404, detail="Chưa có report_dir.")
@@ -1051,58 +1263,67 @@ def api_get_chart(filename: str, report_dir: str | None = Query(default=None)) -
         raise HTTPException(status_code=403, detail="Truy cập bị từ chối.") from exc
     if not target.is_file():
         raise HTTPException(status_code=404, detail="Không tìm thấy biểu đồ.")
-    return FileResponse(target)
+    return FileResponse(target, headers={"X-Content-Type-Options": "nosniff"})
 
 
 @app.get("/api/image")
-def api_get_image(path: str = Query(..., min_length=1)) -> FileResponse:
+def api_get_image(request: Request, path: str = Query(..., min_length=1)) -> FileResponse:
+    user = _require_auth(request)
     target = Path(path)
     if target.suffix.lower() not in IMAGE_EXTS:
         raise HTTPException(status_code=400, detail="Định dạng file không phải ảnh.")
-    if not _is_allowed_path(target):
+    if not _is_allowed_path(target, user.id, is_admin=(user.role == "admin")):
         raise HTTPException(status_code=403, detail="Đường dẫn ảnh nằm ngoài phạm vi phiên quét.")
     if not target.is_file():
         raise HTTPException(status_code=404, detail="Không tìm thấy ảnh.")
-    return FileResponse(target)
+    return FileResponse(target, headers={"X-Content-Type-Options": "nosniff"})
 
 
 @app.post("/api/quarantine/manifest")
-def api_quarantine_manifest(req: ManifestRequest) -> dict[str, Any]:
-    path = _assert_path_in_scope(req.manifest_path, label="manifest.json")
+def api_quarantine_manifest(req: ManifestRequest, request: Request) -> dict[str, Any]:
+    user = _require_auth(request)
+    path = _assert_path_in_scope(
+        req.manifest_path, label="manifest.json", user_id=user.id, is_admin=(user.role == "admin")
+    )
     if path.suffix.lower() != ".json":
         raise HTTPException(status_code=400, detail="Chỉ cho phép đọc file .json.")
     if not path.is_file():
-        raise HTTPException(status_code=404, detail=f"Không tìm thấy manifest.json: {req.manifest_path}")
+        raise HTTPException(status_code=404, detail="Không tìm thấy manifest.json.")
     try:
-        entries = json.loads(path.read_text(encoding="utf-8"))
+        entries = json.loads(path.read_text(encoding="utf-8-sig"))
         if not isinstance(entries, list):
             raise ValueError("manifest.json phải là mảng JSON.")
     except Exception as exc:  # noqa: BLE001
-        raise HTTPException(status_code=400, detail=f"Lỗi đọc manifest.json: {exc}") from exc
-    _register_root(path.parent)
-    _state["manifest_path"] = str(path)
-    _state["quarantine_dir"] = str(path.parent)
+        raise HTTPException(status_code=400, detail="Lỗi đọc manifest.json.") from exc
+    _register_root(path.parent, user.id)
+    _update_user_state(user.id, manifest_path=str(path), quarantine_dir=str(path.parent))
     return {"manifest_path": str(path), "entries": entries}
 
 
 @app.post("/api/quarantine/restore")
 def api_quarantine_restore(req: ManifestRequest, request: Request) -> dict[str, Any]:
-    _require_auth(request)
-    path = _assert_path_in_scope(req.manifest_path, label="manifest.json")
+    user = _require_auth(request)
+    is_admin = user.role == "admin"
+    path = _assert_path_in_scope(
+        req.manifest_path, label="manifest.json", user_id=user.id, is_admin=is_admin
+    )
     if path.suffix.lower() != ".json":
         raise HTTPException(status_code=400, detail="Chỉ cho phép đọc file .json.")
     if not path.is_file():
-        raise HTTPException(status_code=404, detail=f"Không tìm thấy manifest.json: {req.manifest_path}")
+        raise HTTPException(status_code=404, detail="Không tìm thấy manifest.json.")
     try:
-        entries = json.loads(path.read_text(encoding="utf-8"))
+        entries = json.loads(path.read_text(encoding="utf-8-sig"))
         if not isinstance(entries, list):
             raise ValueError("manifest.json phải là mảng JSON.")
     except Exception as exc:  # noqa: BLE001
-        raise HTTPException(status_code=400, detail=f"Lỗi đọc manifest.json: {exc}") from exc
+        raise HTTPException(status_code=400, detail="Lỗi đọc manifest.json.") from exc
 
     restored = 0
     errors: list[str] = []
     for entry in entries:
+        if not isinstance(entry, dict):
+            errors.append("Bỏ qua mục manifest không hợp lệ.")
+            continue
         moved_items = entry.get("moved")
         if isinstance(moved_items, list) and moved_items:
             pairs = [(m.get("to"), m.get("from")) for m in moved_items if isinstance(m, dict)]
@@ -1112,10 +1333,14 @@ def api_quarantine_restore(req: ManifestRequest, request: Request) -> dict[str, 
             if not src_s or not dst_s:
                 continue
             try:
-                src = _assert_path_in_scope(src_s, label="file nguồn quarantine")
-                dst = _assert_path_in_scope(dst_s, label="file đích khôi phục")
+                src = _assert_path_in_scope(
+                    src_s, label="file nguồn quarantine", user_id=user.id, is_admin=is_admin
+                )
+                dst = _assert_path_in_scope(
+                    dst_s, label="file đích khôi phục", user_id=user.id, is_admin=is_admin
+                )
             except HTTPException as exc:
-                errors.append(f"{src_s} -> {dst_s}: {exc.detail}")
+                errors.append(exc.detail)
                 continue
             if not src.is_file():
                 continue
@@ -1123,8 +1348,8 @@ def api_quarantine_restore(req: ManifestRequest, request: Request) -> dict[str, 
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 shutil.move(str(src), str(dst))
                 restored += 1
-            except Exception as exc:  # noqa: BLE001
-                errors.append(f"{src_s} -> {dst_s}: {exc}")
+            except Exception:  # noqa: BLE001
+                errors.append(f"Không thể khôi phục tệp: {Path(src_s).name}")
 
     return {"restored": restored, "errors": errors}
 

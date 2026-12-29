@@ -29,7 +29,7 @@ VALID_TAGS: dict[str, set[str]] = {
     "QRN": {"EX", "NR"},
     "PIN": {"DS", "PR"},
     "SOC": {"GH", "OR", "LI", "FB", "WB"},
-    "AUD": {"AU", "RB", "QR", "SY"},
+    "AUD": {"AU", "RB", "QR", "SY", "SE"},
 }
 
 
@@ -60,13 +60,17 @@ def parse_id(value: str) -> ParsedId | None:
     m = ID_PATTERN.match(value.strip())
     if not m:
         return None
-    prefix, tag = m.group("prefix"), m.group("tag")
+    prefix, tag, date_str = m.group("prefix"), m.group("tag"), m.group("date")
     if prefix not in VALID_TAGS or tag not in VALID_TAGS[prefix]:
+        return None
+    try:
+        datetime.strptime(date_str, "%Y%m%d")
+    except ValueError:
         return None
     return ParsedId(
         prefix=prefix,
         tag=tag,
-        date_str=m.group("date"),
+        date_str=date_str,
         rand=m.group("rand"),
     )
 

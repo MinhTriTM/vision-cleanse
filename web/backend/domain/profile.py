@@ -5,11 +5,19 @@ Zero dependencies on Application, Infrastructure (SQLite), or FastAPI.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
+
+_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+_AVATAR_RE = re.compile(r"^/(?:api/)?avatars/[A-Za-z0-9._-]+$")
 
 
 class ProfileValidationError(ValueError):
     """Raised when a profile update violates domain invariants."""
+
+
+class ProfileConflictError(Exception):
+    """Raised when a profile update conflicts with an existing unique field."""
 
 
 @dataclass(frozen=True)
@@ -30,13 +38,12 @@ class ProfileUpdate:
             raise ProfileValidationError("Giới thiệu ngắn không được vượt quá 300 ký tự.")
         if len(self.location.strip()) > 120:
             raise ProfileValidationError("Địa điểm không được vượt quá 120 ký tự.")
-        email = self.email.strip()
-        if email and ("@" not in email or "." not in email.split("@")[-1] or len(email) > 160):
+        email = self.email.strip().lower()
+        if email and (not _EMAIL_RE.match(email) or len(email) > 160):
             raise ProfileValidationError("Email không đúng định dạng.")
         avatar = self.avatar_url.strip() if isinstance(self.avatar_url, str) else None
         if avatar:
-            is_safe_path = avatar.startswith("/avatars/") or avatar.startswith("/api/avatars/")
-            if not is_safe_path or ".." in avatar or len(avatar) > 255:
+            if not _AVATAR_RE.match(avatar) or ".." in avatar or len(avatar) > 255:
                 raise ProfileValidationError("Đường dẫn ảnh đại diện không hợp lệ.")
         object.__setattr__(self, "display_name", name)
         object.__setattr__(self, "bio", self.bio.strip())

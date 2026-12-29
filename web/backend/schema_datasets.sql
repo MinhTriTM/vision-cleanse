@@ -90,7 +90,9 @@ CREATE TABLE IF NOT EXISTS dataset_events (
 );
 
 -- Chỉ mục tối ưu tìm kiếm, lọc & thống kê theo tháng/năm
-CREATE INDEX IF NOT EXISTS idx_datasets_owner        ON datasets(owner_id);
+CREATE INDEX IF NOT EXISTS idx_datasets_owner        ON datasets(owner_id, updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_datasets_public_feed  ON datasets(updated_at DESC, id DESC)
+    WHERE visibility = 'public';
 CREATE INDEX IF NOT EXISTS idx_datasets_visibility   ON datasets(visibility);
 CREATE INDEX IF NOT EXISTS idx_datasets_format       ON datasets(format);
 CREATE INDEX IF NOT EXISTS idx_datasets_license      ON datasets(license);
