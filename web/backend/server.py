@@ -891,6 +891,112 @@ def api_community_datasets(
     return {"items": items, "next_cursor": next_cursor, "has_more": has_more}
 
 
+@app.get("/api/presets")
+def api_list_cleaning_presets() -> dict[str, Any]:
+    """Return public cleaning presets stored in SQLite."""
+    with contextlib.closing(_connect_db()) as con:
+        rows = con.execute(
+            """
+            SELECT id, title, tag, phash_threshold, dhash_threshold,
+                   near_mode, hash_algo, min_size, yolo_enabled, charts_enabled
+            FROM cleaning_presets
+            WHERE is_public = 1
+            ORDER BY sort_order ASC, created_at ASC
+            """
+        ).fetchall()
+    return {
+        "items": [
+            {
+                "id": r["id"],
+                "title": r["title"],
+                "tag": r["tag"],
+                "phash_threshold": int(r["phash_threshold"]),
+                "dhash_threshold": int(r["dhash_threshold"]),
+                "near_mode": r["near_mode"],
+                "hash_algo": r["hash_algo"],
+                "min_size": int(r["min_size"]),
+                "yolo": bool(r["yolo_enabled"]),
+                "charts": bool(r["charts_enabled"]),
+            }
+            for r in rows
+        ]
+    }
+
+
+@app.get("/api/saved-datasets")
+def api_list_saved_datasets(request: Request) -> dict[str, Any]:
+    """Return datasets bookmarked by the authenticated user."""
+    user = _require_auth(request)
+    with contextlib.closing(_connect_db()) as con:
+        rows = con.execute(
+            """
+            SELECT d.id, d.title, d.format, d.author, d.version,
+                   d.samples_count, d.report_path, s.saved_at
+            FROM saved_datasets s
+            JOIN datasets d ON d.id = s.dataset_id
+            LEFT JOIN dataset_access da ON da.dataset_id = d.id AND da.user_id = ?
+            WHERE s.user_id = ?
+              AND (d.visibility = 'public' OR d.owner_id = ? OR da.user_id IS NOT NULL)
+            ORDER BY s.saved_at DESC
+            """,
+            (user.id, user.id, user.id),
+        ).fetchall()
+    return {
+        "items": [
+            {
+                "id": r["id"],
+                "title": r["title"],
+                "subtitle": f"{r['format']} · {int(r['samples_count']):,} ảnh · {r['author']}".replace(",", "."),
+                "reportPath": r["report_path"],
+                "savedAt": r["saved_at"],
+            }
+            for r in rows
+        ]
+    }
+
+
+@app.post("/api/saved-datasets/{dataset_id}", status_code=201)
+def api_save_dataset(dataset_id: str, request: Request) -> dict[str, Any]:
+    """Bookmark an accessible dataset in SQLite."""
+    user = _require_auth(request)
+    with contextlib.closing(_connect_db()) as con:
+        ds = con.execute(
+            """
+            SELECT d.id
+            FROM datasets d
+            LEFT JOIN dataset_access da ON da.dataset_id = d.id AND da.user_id = ?
+            WHERE d.id = ?
+              AND (d.visibility = 'public' OR d.owner_id = ? OR da.user_id IS NOT NULL)
+            """,
+            (user.id, dataset_id, user.id),
+        ).fetchone()
+        if ds is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy dataset hoặc không có quyền truy cập.")
+        con.execute(
+            """
+            INSERT INTO saved_datasets (user_id, dataset_id, saved_at)
+            VALUES (?, ?, datetime('now'))
+            ON CONFLICT(user_id, dataset_id) DO NOTHING
+            """,
+            (user.id, dataset_id),
+        )
+        con.commit()
+    return {"ok": True, "id": dataset_id}
+
+
+@app.delete("/api/saved-datasets/{dataset_id}")
+def api_unsave_dataset(dataset_id: str, request: Request) -> dict[str, Any]:
+    """Remove a dataset bookmark for the authenticated user."""
+    user = _require_auth(request)
+    with contextlib.closing(_connect_db()) as con:
+        con.execute(
+            "DELETE FROM saved_datasets WHERE user_id = ? AND dataset_id = ?",
+            (user.id, dataset_id),
+        )
+        con.commit()
+    return {"ok": True, "id": dataset_id}
+
+
 class DatasetVisibilityRequest(BaseModel):
     visibility: Literal["private", "public"]
 

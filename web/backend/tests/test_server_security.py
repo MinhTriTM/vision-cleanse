@@ -219,6 +219,34 @@ class TestBackendSecurityAndDb(unittest.TestCase):
             self.assertIn("train/a.png", names)
             self.assertFalse(any("vision_cleanse_report" in n for n in names))
 
+    def test_presets_and_saved_datasets_persistence(self):
+        tok, u1 = server._auth_repo.register(
+            username="saveuser", email="save@example.com", password="Password123!", display_name="Save"
+        )
+        headers = {"Authorization": f"Bearer {tok}"}
+
+        # Public presets seeded by schema
+        r_pre = self.client.get("/api/presets")
+        self.assertEqual(r_pre.status_code, 200)
+        self.assertGreaterEqual(len(r_pre.json()["items"]), 1)
+
+        with server._connect_db() as con:
+            con.execute(
+                """
+                INSERT INTO datasets (id, title, author, owner_id, visibility, samples_count, format)
+                VALUES ('ds-save-1', 'Leaf Disease', 'saveuser', ?, 'public', 120, 'YOLO')
+                """,
+                (u1.id,),
+            )
+            con.commit()
+
+        self.assertEqual(self.client.post("/api/saved-datasets/ds-save-1", headers=headers).status_code, 201)
+        listed = self.client.get("/api/saved-datasets", headers=headers)
+        self.assertEqual(listed.status_code, 200)
+        self.assertEqual([x["id"] for x in listed.json()["items"]], ["ds-save-1"])
+        self.assertEqual(self.client.delete("/api/saved-datasets/ds-save-1", headers=headers).status_code, 200)
+        self.assertEqual(self.client.get("/api/saved-datasets", headers=headers).json()["items"], [])
+
 
 if __name__ == "__main__":
     unittest.main()
