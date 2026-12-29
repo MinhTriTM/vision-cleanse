@@ -13,6 +13,7 @@ export type SidebarSection =
 
 export type TabId =
   | "stats"
+  | "gallery"
   | "scan"
   | "duplicates"
   | "conflicts"
@@ -85,6 +86,7 @@ export interface CleanReport {
   html_report?: string;
   coco_sync?: Record<string, unknown>;
   scan_id?: string;
+  gallery_indexed?: number;
   warnings?: string[];
 }
 

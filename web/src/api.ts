@@ -398,6 +398,70 @@ export function imageUrl(path: string): string {
   return `/api/image?path=${encodeURIComponent(path)}`;
 }
 
+export function thumbUrl(path: string, size: 128 | 256 | 320 | 512 = 256): string {
+  return `/api/thumb?path=${encodeURIComponent(path)}&size=${size}`;
+}
+
+export type GalleryCategory =
+  | "all"
+  | "kept"
+  | "removed"
+  | "conflict"
+  | "blank"
+  | "tiny"
+  | "corrupt"
+  | "issue";
+
+export type GallerySort = "path_asc" | "path_desc" | "res_desc" | "size_desc" | "group_asc";
+
+export interface GalleryItem {
+  path: string;
+  filename: string;
+  split: string;
+  label: string;
+  status: "kept" | "removed" | "conflict" | "corrupt";
+  is_blank: boolean;
+  is_tiny: boolean;
+  has_issue: boolean;
+  width: number;
+  height: number;
+  size_bytes: number;
+  group_id: number | null;
+  kept_path: string | null;
+  reason: string;
+}
+
+export interface GalleryResponse {
+  scan_id: string | null;
+  items: GalleryItem[];
+  total: number;
+  page: number;
+  page_size: number;
+  total_pages: number;
+  counts: Record<GalleryCategory, number>;
+  splits: string[];
+}
+
+export function fetchGallery(params: {
+  scan_id?: string | null;
+  category?: GalleryCategory;
+  split?: string;
+  q?: string;
+  sort?: GallerySort;
+  page?: number;
+  page_size?: number;
+}): Promise<GalleryResponse> {
+  const qs = new URLSearchParams();
+  if (params.scan_id) qs.set("scan_id", params.scan_id);
+  if (params.category) qs.set("category", params.category);
+  if (params.split) qs.set("split", params.split);
+  if (params.q) qs.set("q", params.q);
+  if (params.sort) qs.set("sort", params.sort);
+  if (params.page) qs.set("page", String(params.page));
+  if (params.page_size) qs.set("page_size", String(params.page_size));
+  return jsonRequest<GalleryResponse>(`/api/gallery?${qs.toString()}`);
+}
+
 export function chartUrl(filename: string, reportDir: string | null): string {
   const qs = reportDir ? `?report_dir=${encodeURIComponent(reportDir)}` : "";
   return `/api/chart/${encodeURIComponent(filename)}${qs}`;

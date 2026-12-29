@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { AlertTriangle, ArrowLeftRight, ImageOff, Maximize2 } from "lucide-react";
-import { imageUrl } from "../api";
+import { imageUrl, thumbUrl } from "../api";
 import type { DuplicateGroup } from "../types";
 
 interface Props {
@@ -36,7 +36,8 @@ function ImageTile({
 }) {
   const [broken, setBroken] = useState(false);
   const isKept = role === "kept" || isSkipped;
-  const src = imageUrl(path);
+  const previewSrc = thumbUrl(path, 320);
+  const fullSrc = imageUrl(path);
   const name = fileName(path);
 
   return (
@@ -47,7 +48,7 @@ function ImageTile({
           : "border-amber-500/80 dark:border-amber-500/70"
       }`}
     >
-      <div className="relative h-40 w-full overflow-hidden bg-slate-100 dark:bg-slate-800">
+      <div className="relative aspect-[4/3] w-full overflow-hidden bg-slate-100 dark:bg-slate-800">
         {broken ? (
           <div className="flex h-full w-full flex-col items-center justify-center gap-1 px-2 text-center text-slate-400">
             <ImageOff className="h-7 w-7" />
@@ -56,16 +57,17 @@ function ImageTile({
         ) : (
           <>
             <img
-              src={src}
+              src={previewSrc}
               alt={name}
               loading="lazy"
+              decoding="async"
               onError={() => setBroken(true)}
               className="h-full w-full object-cover transition duration-300 group-hover:scale-105"
             />
             <button
               type="button"
-              onClick={() => onZoom(src, name)}
-              title="Phóng to ảnh"
+              onClick={() => onZoom(fullSrc, name)}
+              title="Phóng to ảnh gốc"
               className="absolute right-2 top-2 rounded-lg bg-black/55 p-1.5 text-white opacity-0 backdrop-blur-sm transition hover:bg-black/75 group-hover:opacity-100"
             >
               <Maximize2 className="h-3.5 w-3.5" />
@@ -109,6 +111,8 @@ export default function DuplicateGroupCard({
   onSelectKeeper,
   onToggleSkip,
 }: Props) {
+  const [keptLimit, setKeptLimit] = useState(12);
+  const [removedLimit, setRemovedLimit] = useState(12);
   const isConflict = group.conflict;
   const isExact = group.method === "exact";
   const numericGid = typeof group.group_id === "number" ? group.group_id : Number(group.group_id);
@@ -169,14 +173,18 @@ export default function DuplicateGroupCard({
             Giữ lại ({displayKept.length})
           </p>
           <div className="flex flex-wrap gap-3">
-            {displayKept.slice(0, 12).map((p) => (
+            {displayKept.slice(0, keptLimit).map((p) => (
               <ImageTile key={p} path={p} role="kept" onZoom={onZoom} />
             ))}
           </div>
-          {displayKept.length > 12 && (
-            <p className="mt-2 text-xs font-medium text-slate-500 dark:text-slate-400">
-              +{displayKept.length - 12} ảnh khác trong nhóm (xem đầy đủ trong báo cáo tải về).
-            </p>
+          {displayKept.length > keptLimit && (
+            <button
+              type="button"
+              onClick={() => setKeptLimit((n) => n + 24)}
+              className="mt-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1 text-xs font-semibold text-slate-700 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+            >
+              Hiện thêm (+{displayKept.length - keptLimit} ảnh)
+            </button>
           )}
         </div>
 
@@ -186,7 +194,7 @@ export default function DuplicateGroupCard({
               Chuyển quarantine ({effectiveRemovedCount}/{displayRemoved.length})
             </p>
             <div className="flex flex-wrap gap-3">
-              {displayRemoved.slice(0, 12).map((p) => {
+              {displayRemoved.slice(0, removedLimit).map((p) => {
                 const isSkipped = Boolean(skippedPaths?.has(p));
                 return (
                   <ImageTile
@@ -224,10 +232,14 @@ export default function DuplicateGroupCard({
                 );
               })}
             </div>
-            {displayRemoved.length > 12 && (
-              <p className="mt-2 text-xs font-medium text-slate-500 dark:text-slate-400">
-                +{displayRemoved.length - 12} ảnh khác chờ cách ly.
-              </p>
+            {displayRemoved.length > removedLimit && (
+              <button
+                type="button"
+                onClick={() => setRemovedLimit((n) => n + 24)}
+                className="mt-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1 text-xs font-semibold text-slate-700 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+              >
+                Hiện thêm (+{displayRemoved.length - removedLimit} ảnh)
+              </button>
             )}
           </div>
         )}

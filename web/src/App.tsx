@@ -22,6 +22,7 @@ import {
   HeartPulse,
   Home,
   Image as ImageIcon,
+  LayoutGrid,
   Loader2,
   LogOut,
   Menu,
@@ -62,6 +63,7 @@ import AuthView from "./components/AuthView";
 import DatasetCard from "./components/DatasetCard";
 import DuplicateGroupCard from "./components/DuplicateGroupCard";
 import HomeView from "./components/HomeView";
+import ImageGalleryView from "./components/ImageGalleryView";
 import InfiniteCommunityFeed from "./components/InfiniteCommunityFeed";
 import LandingView from "./components/LandingView";
 import ProfileView from "./components/ProfileView";
@@ -95,6 +97,7 @@ const SIDEBAR_ITEMS: { id: SidebarSection; label: string; icon: typeof User }[] 
 
 const DATASET_SUBTABS: { id: Exclude<TabId, "scan">; label: string; icon: typeof BarChart3 }[] = [
   { id: "stats", label: "Thống kê", icon: BarChart3 },
+  { id: "gallery", label: "Thư viện ảnh", icon: LayoutGrid },
   { id: "duplicates", label: "Nhóm trùng lặp", icon: GitCompareArrows },
   { id: "conflicts", label: "Xung đột nhãn", icon: AlertTriangle },
   { id: "health", label: "Sức khỏe ảnh", icon: HeartPulse },
@@ -1629,6 +1632,35 @@ export default function App() {
             )}
           </div>
         </div>
+      );
+    }
+
+    if (tab === "gallery") {
+      return (
+        <ImageGalleryView
+          scanId={report?.scan_id ?? null}
+          editable={Boolean(report?.dry_run && lastScanRequest)}
+          skippedPaths={skippedRemovals}
+          onToggleSkip={(p) =>
+            setSkippedRemovals((prev) => {
+              const next = new Set(prev);
+              if (next.has(p)) next.delete(p);
+              else next.add(p);
+              return next;
+            })
+          }
+          onApplyQuarantine={() => {
+            if (!lastScanRequest) return;
+            setPendingApply({
+              ...lastScanRequest,
+              apply: true,
+              keeper_overrides:
+                Object.keys(keeperOverrides).length > 0 ? keeperOverrides : undefined,
+              skip_removals:
+                skippedRemovals.size > 0 ? Array.from(skippedRemovals) : undefined,
+            });
+          }}
+        />
       );
     }
 
