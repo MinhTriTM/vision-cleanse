@@ -65,6 +65,101 @@ class UnionFind:
         return [g for g in buckets.values() if len(g) > 1]
 
 
+from functools import lru_cache
+from itertools import combinations
+
+
+@lru_cache(maxsize=4)
+def _xor_masks(radius: int) -> tuple[int, ...]:
+    """All 16-bit XOR masks with Hamming weight <= ``radius``."""
+    masks: list[int] = [0]
+    for weight in range(1, radius + 1):
+        for bits in combinations(range(16), weight):
+            m = 0
+            for b in bits:
+                m |= 1 << b
+            masks.append(m)
+    return tuple(masks)
+
+
+def _query_mih_64(
+    hashes: list[int],
+    threshold: int,
+    on_candidate,
+) -> None:
+    """Exact Multi-Index Hashing over 4 disjoint 16-bit chunks (zero false negatives).
+
+    By the Pigeonhole Principle, if two 64-bit hashes differ in at most
+    ``T`` bits across 4 chunks, at least one chunk differs in at most
+    ``T // 4`` bits. Valid for ``0 <= T <= 11`` (radius 0..2).
+    """
+    radius = threshold // 4
+    masks = _xor_masks(radius)
+    tables: tuple[dict[int, list[int]], ...] = ({}, {}, {}, {})
+    shifts = (0, 16, 32, 48)
+
+    for a, h in enumerate(hashes):
+        seen: set[int] = set()
+        for t_idx, shift in enumerate(shifts):
+            block = (h >> shift) & 0xFFFF
+            tbl = tables[t_idx]
+            for mask in masks:
+                bucket = tbl.get(block ^ mask)
+                if bucket:
+                    for b in bucket:
+                        if b not in seen:
+                            seen.add(b)
+                            on_candidate(a, b)
+        for t_idx, shift in enumerate(shifts):
+            block = (h >> shift) & 0xFFFF
+            tbl = tables[t_idx]
+            bucket = tbl.get(block)
+            if bucket is None:
+                tbl[block] = [a]
+            else:
+                bucket.append(a)
+
+
+def _popcount_u64_lut():
+    import numpy as np
+
+    return np.array([bin(i).count("1") for i in range(256)], dtype=np.uint8)
+
+
+def _near_edges_numpy(
+    reps: list[int],
+    records: list[dict],
+    phash_threshold: int,
+    dhash_threshold: int,
+    use_or: bool,
+    uf: UnionFind,
+) -> None:
+    """Vectorized NumPy Hamming check fallback for large thresholds (T > 11)."""
+    import numpy as np
+
+    lut = _popcount_u64_lut()
+    m = len(reps)
+    ph_arr = np.array([records[i]["phash"] & 0xFFFFFFFFFFFFFFFF for i in reps], dtype=np.uint64)
+    dh_arr = np.array([records[i]["dhash"] & 0xFFFFFFFFFFFFFFFF for i in reps], dtype=np.uint64)
+    ph_bytes = ph_arr.view(np.uint8).reshape(m, 8)
+    dh_bytes = dh_arr.view(np.uint8).reshape(m, 8)
+
+    for a in range(m - 1):
+        dp = lut[ph_bytes[a + 1 :] ^ ph_bytes[a]].sum(axis=1) <= phash_threshold
+        if use_or:
+            dd = lut[dh_bytes[a + 1 :] ^ dh_bytes[a]].sum(axis=1) <= dhash_threshold
+            hits = np.flatnonzero(dp | dd)
+        else:
+            cand = np.flatnonzero(dp)
+            if cand.size == 0:
+                continue
+            dd = lut[dh_bytes[a + 1 + cand] ^ dh_bytes[a]].sum(axis=1) <= dhash_threshold
+            hits = cand[dd]
+        ra = reps[a]
+        for off in hits:
+            uf.union(ra, reps[a + 1 + int(off)])
+
+
 def group_duplicates(
     records: list[dict],
     phash_threshold: int = 10,
@@ -79,15 +174,10 @@ def group_duplicates(
     ``members`` are the record indices. ``method`` is ``"exact"``
     only when every member shares one MD5; otherwise ``"near"``.
 
-    ``near_mode`` selects the near rule: ``"or"`` (default) groups
-    a pair when either hash is within threshold; ``"and"`` requires
-    both. Anything else raises :class:`ValueError`.
-
-    Blank records (see :func:`vision_cleanse.extractors.is_blank`)
-    never form near edges: a solid image has no structure for the
-    hashes to read (dHash is always 0, pHash is float noise), so
-    near-grouping blanks together proves nothing. Byte-identical
-    blanks still group through the exact edge.
+    Uses O(n) content-hash bucketing for exact matches, followed by
+    exact 4x16-bit Multi-Index Hashing (zero false negatives) when
+    applicable, with a vectorized NumPy fallback for ``T > 11``.
+    Mathematically identical to exhaustive pairwise comparison.
     """
     if near_mode not in ("or", "and"):
         raise ValueError(f"unknown near_mode: {near_mode!r} (expected 'or' or 'and')")
@@ -109,19 +199,63 @@ def group_duplicates(
 
     # Pass 2: near-duplicate check only among non-blank unique hash reps.
     m = len(reps)
+    if m < 2:
+        out = []
+        for members in uf.groups():
+            md5s = {records[i]["md5"] for i in members}
+            out.append({"members": members, "method": "exact" if len(md5s) == 1 else "near"})
+        return out
+
     use_or = near_mode == "or"
-    for a in range(m):
-        i = reps[a]
-        pi, di = records[i]["phash"], records[i]["dhash"]
-        for b in range(a + 1, m):
-            j = reps[b]
-            dp = hamming(pi, records[j]["phash"]) <= phash_threshold
-            if use_or:
-                if dp or hamming(di, records[j]["dhash"]) <= dhash_threshold:
-                    uf.union(i, j)
-            else:
-                if dp and hamming(di, records[j]["dhash"]) <= dhash_threshold:
-                    uf.union(i, j)
+    if m < 250:
+        for a in range(m):
+            i = reps[a]
+            pi, di = records[i]["phash"], records[i]["dhash"]
+            for b in range(a + 1, m):
+                j = reps[b]
+                dp = hamming(pi, records[j]["phash"]) <= phash_threshold
+                if use_or:
+                    if dp or hamming(di, records[j]["dhash"]) <= dhash_threshold:
+                        uf.union(i, j)
+                else:
+                    if dp and hamming(di, records[j]["dhash"]) <= dhash_threshold:
+                        uf.union(i, j)
+    elif use_or and phash_threshold <= 11 and dhash_threshold <= 11:
+        ph_list = [records[i]["phash"] & 0xFFFFFFFFFFFFFFFF for i in reps]
+        dh_list = [records[i]["dhash"] & 0xFFFFFFFFFFFFFFFF for i in reps]
+
+        def _check_p(a: int, b: int) -> None:
+            ra, rb = reps[a], reps[b]
+            if uf.find(ra) != uf.find(rb) and hamming(ph_list[a], ph_list[b]) <= phash_threshold:
+                uf.union(ra, rb)
+
+        def _check_d(a: int, b: int) -> None:
+            ra, rb = reps[a], reps[b]
+            if uf.find(ra) != uf.find(rb) and hamming(dh_list[a], dh_list[b]) <= dhash_threshold:
+                uf.union(ra, rb)
+
+        _query_mih_64(ph_list, phash_threshold, _check_p)
+        _query_mih_64(dh_list, dhash_threshold, _check_d)
+    elif not use_or and min(phash_threshold, dhash_threshold) <= 11:
+        ph_list = [records[i]["phash"] & 0xFFFFFFFFFFFFFFFF for i in reps]
+        dh_list = [records[i]["dhash"] & 0xFFFFFFFFFFFFFFFF for i in reps]
+        if phash_threshold <= dhash_threshold:
+            primary, thr = ph_list, phash_threshold
+        else:
+            primary, thr = dh_list, dhash_threshold
+
+        def _check_and(a: int, b: int) -> None:
+            ra, rb = reps[a], reps[b]
+            if uf.find(ra) != uf.find(rb):
+                if (
+                    hamming(ph_list[a], ph_list[b]) <= phash_threshold
+                    and hamming(dh_list[a], dh_list[b]) <= dhash_threshold
+                ):
+                    uf.union(ra, rb)
+
+        _query_mih_64(primary, thr, _check_and)
+    else:
+        _near_edges_numpy(reps, records, phash_threshold, dhash_threshold, use_or, uf)
 
     out = []
     for members in uf.groups():

@@ -58,6 +58,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--fail-on-issues", action="store_true",
                    help="Exit with code 1 for CI gates if dataset has health errors/warnings, "
                         "label conflicts, or unreadable images")
+    p.add_argument("--cache", default=None,
+                   help="Path to SQLite incremental feature cache file (skips re-hashing unchanged files)")
     return p
 
 
@@ -93,6 +95,7 @@ def main(argv: list[str] | None = None) -> int:
             yolo=True if args.yolo else None,
             charts_dir=charts_dir,
             allow_external_splits=args.allow_external_splits,
+            cache_path=args.cache,
         )
     except (FileNotFoundError, NotADirectoryError, ValueError) as exc:
         print(f"Error: {exc}", file=sys.stderr)

@@ -163,6 +163,7 @@ def clean(
     allow_external_splits: bool = False,
     keeper_overrides: dict[int, str] | None = None,
     skip_removals: list[str] | set[str] | tuple[str, ...] | None = None,
+    cache_path: str | Path | None = None,
     on_complete=None,
 ) -> dict:
     """Run the MVP pipeline over ``root`` and return a report dict.
@@ -225,28 +226,60 @@ def clean(
         root, unique_splits, allow_external_splits=allow_external_splits
     )
 
-    # --- Feature extraction (rings 1 + 2, single-pass per image) ---
+    # --- Feature extraction (rings 1 + 2, single-pass + optional incremental cache) ---
     unreadable: list[str] = []
+    cache_obj = None
+    cached_map: dict[str, tuple[int, int, dict]] = {}
+    if cache_path is not None:
+        from .cache import FeatureCache
 
-    def _extract_one(rec: dict) -> tuple[dict, dict | None, str | None]:
+        cache_obj = FeatureCache(cache_path)
+        cached_map = cache_obj.load_all(hash_algo)
+
+    cache_hits = 0
+    new_cache_entries: list[tuple[str, int, int, dict]] = []
+    to_extract: list[tuple[dict, str, int, int]] = []
+
+    for rec in records:
+        p = Path(rec["path"])
+        try:
+            st = p.stat()
+            key = str(p.resolve())
+        except OSError as exc:
+            unreadable.append(f"{p}: {exc}")
+            continue
+        hit = cached_map.get(key) if cache_obj is not None else None
+        if hit is not None and hit[0] == st.st_size and hit[1] == st.st_mtime_ns:
+            rec.update(hit[2])
+            cache_hits += 1
+        else:
+            to_extract.append((rec, key, st.st_size, st.st_mtime_ns))
+
+    def _extract_one(item: tuple[dict, str, int, int]) -> tuple[dict, str, int, int, dict | None, str | None]:
+        rec, key, size_b, mtime_ns = item
         p = Path(rec["path"])
         try:
             feats = extract_features(p, hash_algo=hash_algo)
-            return rec, feats, None
+            return rec, key, size_b, mtime_ns, feats, None
         except Exception as exc:  # noqa: BLE001 - any unreadable file is corrupt input, not a bug
-            return rec, None, f"{p}: {exc}"
+            return rec, key, size_b, mtime_ns, None, f"{p}: {exc}"
 
-    if len(records) > 16:
+    if len(to_extract) > 16:
         with ThreadPoolExecutor(max_workers=8) as pool:
-            results = list(pool.map(_extract_one, records))
+            results = list(pool.map(_extract_one, to_extract))
     else:
-        results = [_extract_one(r) for r in records]
+        results = [_extract_one(it) for it in to_extract]
 
-    for rec, feats, err in results:
+    for rec, key, size_b, mtime_ns, feats, err in results:
         if err is not None:
             unreadable.append(err)
         elif feats is not None:
             rec.update(feats)
+            if cache_obj is not None:
+                new_cache_entries.append((key, size_b, mtime_ns, feats))
+
+    if cache_obj is not None and new_cache_entries:
+        cache_obj.put_many(hash_algo, new_cache_entries)
 
     overrides = keeper_overrides or {}
     skip_set = {
@@ -305,6 +338,7 @@ def clean(
         "splits_scanned": scanned_splits,
         "splits_missing": missing,
         "images_found": len(records),
+        "cache_hits": cache_hits,
         "images_unreadable": unreadable,
         "duplicate_groups": len(groups),
         "near_mode": near_mode,

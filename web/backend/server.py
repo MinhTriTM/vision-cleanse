@@ -1563,6 +1563,9 @@ def _index_gallery_items(
     return len(rows)
 
 
+FEATURE_CACHE_PATH = Path(tempfile.gettempdir()) / "vision_cleanse_cache.db"
+
+
 @app.post("/api/scan")
 def api_scan(req: ScanRequest, request: Request) -> dict[str, Any]:
     user = _require_auth(request)
@@ -1659,6 +1662,7 @@ def api_scan(req: ScanRequest, request: Request) -> dict[str, Any]:
             charts_dir=charts_dir,
             keeper_overrides=safe_overrides,
             skip_removals=safe_skips,
+            cache_path=FEATURE_CACHE_PATH,
             on_complete=_on_scan_complete,
         )
     except (FileNotFoundError, NotADirectoryError, ValueError) as exc:
