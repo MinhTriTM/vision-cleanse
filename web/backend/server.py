@@ -326,6 +326,14 @@ class ScanRequest(BaseModel):
     min_size: int = Field(default=32, ge=1, le=4096)
     yolo: bool = False
     charts: bool = False
+    keeper_overrides: dict[int, str] | None = None
+    skip_removals: list[str] | None = None
+
+
+class UserSettingsRequest(BaseModel):
+    theme: Literal["light", "dark"] = "light"
+    default_lang: Literal["vi", "en", "zh"] = "vi"
+    default_dry_run: bool = True
 
 
 class LoadReportRequest(BaseModel):
@@ -891,6 +899,49 @@ def api_community_datasets(
     return {"items": items, "next_cursor": next_cursor, "has_more": has_more}
 
 
+@app.get("/api/settings")
+def api_get_settings(request: Request) -> dict[str, Any]:
+    """Return persisted preferences for the authenticated user."""
+    user = _require_auth(request)
+    with contextlib.closing(_connect_db()) as con:
+        row = con.execute(
+            "SELECT theme, default_lang, default_dry_run FROM user_settings WHERE user_id = ?",
+            (user.id,),
+        ).fetchone()
+    if row is None:
+        return {"theme": "light", "default_lang": "vi", "default_dry_run": True}
+    return {
+        "theme": row["theme"] if row["theme"] in ("light", "dark") else "light",
+        "default_lang": row["default_lang"] if row["default_lang"] in ("vi", "en", "zh") else "vi",
+        "default_dry_run": bool(row["default_dry_run"]),
+    }
+
+
+@app.put("/api/settings")
+def api_update_settings(req: UserSettingsRequest, request: Request) -> dict[str, Any]:
+    """Persist user preferences (theme, default_lang, default_dry_run) to SQLite."""
+    user = _require_auth(request)
+    with contextlib.closing(_connect_db()) as con:
+        con.execute(
+            """
+            INSERT INTO user_settings (user_id, theme, default_lang, default_dry_run, updated_at)
+            VALUES (?, ?, ?, ?, datetime('now'))
+            ON CONFLICT(user_id) DO UPDATE SET
+                theme = excluded.theme,
+                default_lang = excluded.default_lang,
+                default_dry_run = excluded.default_dry_run,
+                updated_at = datetime('now')
+            """,
+            (user.id, req.theme, req.default_lang, 1 if req.default_dry_run else 0),
+        )
+        con.commit()
+    return {
+        "theme": req.theme,
+        "default_lang": req.default_lang,
+        "default_dry_run": req.default_dry_run,
+    }
+
+
 @app.get("/api/presets")
 def api_list_cleaning_presets() -> dict[str, Any]:
     """Return public cleaning presets stored in SQLite."""
@@ -1431,6 +1482,28 @@ def api_scan(req: ScanRequest, request: Request) -> dict[str, Any]:
         else None
     )
 
+    safe_overrides: dict[int, str] | None = None
+    if req.keeper_overrides:
+        safe_overrides = {}
+        for gid, raw_p in req.keeper_overrides.items():
+            if gid < 0:
+                continue
+            validated = _assert_path_in_scope(
+                raw_p, label="ảnh giữ lại", user_id=user.id, is_admin=is_admin
+            )
+            safe_overrides[int(gid)] = str(validated)
+
+    safe_skips: list[str] | None = None
+    if req.skip_removals:
+        safe_skips = [
+            str(
+                _assert_path_in_scope(
+                    raw_p, label="ảnh bỏ cách ly", user_id=user.id, is_admin=is_admin
+                )
+            )
+            for raw_p in req.skip_removals
+        ]
+
     try:
         report = clean(
             root=str(root_path),
@@ -1447,6 +1520,8 @@ def api_scan(req: ScanRequest, request: Request) -> dict[str, Any]:
             min_size=req.min_size,
             yolo=True if req.yolo else None,
             charts_dir=charts_dir,
+            keeper_overrides=safe_overrides,
+            skip_removals=safe_skips,
         )
     except (FileNotFoundError, NotADirectoryError, ValueError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

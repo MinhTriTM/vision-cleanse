@@ -247,6 +247,54 @@ class TestBackendSecurityAndDb(unittest.TestCase):
         self.assertEqual(self.client.delete("/api/saved-datasets/ds-save-1", headers=headers).status_code, 200)
         self.assertEqual(self.client.get("/api/saved-datasets", headers=headers).json()["items"], [])
 
+    def test_user_settings_and_keeper_overrides(self):
+        import io
+        from PIL import Image
+
+        tok, _ = server._auth_repo.register(
+            username="hitluser", email="hitl@example.com", password="Password123!", display_name="HITL"
+        )
+        headers = {"Authorization": f"Bearer {tok}"}
+
+        # Settings roundtrip
+        r_put = self.client.put(
+            "/api/settings",
+            headers=headers,
+            json={"theme": "dark", "default_lang": "en", "default_dry_run": True},
+        )
+        self.assertEqual(r_put.status_code, 200)
+        r_get = self.client.get("/api/settings", headers=headers)
+        self.assertEqual(r_get.json(), {"theme": "dark", "default_lang": "en", "default_dry_run": True})
+
+        # Upload 2-image zip and test HITL keeper override via API
+        buf = io.BytesIO()
+        img_buf = io.BytesIO()
+        Image.new("RGB", (64, 64), (40, 120, 200)).save(img_buf, format="PNG")
+        img_bytes = img_buf.getvalue()
+        with zipfile.ZipFile(buf, "w") as zf:
+            zf.writestr("ds/train/a.png", img_bytes)
+            zf.writestr("ds/test/b.png", img_bytes)
+        r_up = self.client.post(
+            "/api/upload-zip",
+            headers=headers,
+            files={"file": ("ds.zip", buf.getvalue(), "application/zip")},
+        )
+        ds_root = Path(r_up.json()["root"])
+        train_img = str(ds_root / "train" / "a.png")
+        r_scan = self.client.post(
+            "/api/scan",
+            headers=headers,
+            json={
+                "root": str(ds_root),
+                "splits": ["train", "test"],
+                "apply": True,
+                "keeper_overrides": {"0": train_img},
+            },
+        )
+        self.assertEqual(r_scan.status_code, 200)
+        self.assertTrue((ds_root / "train" / "a.png").exists())
+        self.assertFalse((ds_root / "test" / "b.png").exists())
+
 
 if __name__ == "__main__":
     unittest.main()
