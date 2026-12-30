@@ -1155,10 +1155,35 @@ export default function App() {
     }
 
     if (section === "yourwork") {
+      const normPath = (p?: string | null) =>
+        (p ?? "").replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
       const finishedJobs = bgJobs.filter((j) => j.status !== "running");
-      const jobPaths = new Set(finishedJobs.map((j) => j.reportPath).filter(Boolean));
-      const legacyReports = recentReports.filter((r) => !jobPaths.has(r.path));
-      const hasAnyHistory = finishedJobs.length > 0 || legacyReports.length > 0;
+
+      const jobByScanId = new Map<string, BackgroundJob>();
+      const jobByPath = new Map<string, BackgroundJob>();
+      for (const j of finishedJobs) {
+        if (j.report?.scan_id) jobByScanId.set(j.report.scan_id, j);
+        const jp = normPath(j.reportPath || (j.reportDir ? `${j.reportDir}/report.json` : ""));
+        if (jp) jobByPath.set(jp, j);
+      }
+
+      const historyScanIds = new Set(scanHistory.map((s) => s.id));
+      const historyPaths = new Set(
+        scanHistory
+          .map((s) => normPath(s.report_dir ? `${s.report_dir}/report.json` : ""))
+          .filter(Boolean),
+      );
+      const unmatchedFinishedJobs = finishedJobs.filter((j) => {
+        if (j.report?.scan_id && historyScanIds.has(j.report.scan_id)) return false;
+        const jp = normPath(j.reportPath || (j.reportDir ? `${j.reportDir}/report.json` : ""));
+        if (jp && historyPaths.has(jp)) return false;
+        return true;
+      });
+
+      const knownPaths = new Set<string>([...historyPaths, ...jobByPath.keys()]);
+      const legacyReports = recentReports.filter((r) => !knownPaths.has(normPath(r.path)));
+      const hasAnyHistory =
+        scanHistory.length > 0 || unmatchedFinishedJobs.length > 0 || legacyReports.length > 0;
 
       return (
         <div className="space-y-6">
@@ -1222,52 +1247,69 @@ export default function App() {
             <h3 className="text-sm font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">
               File đã chạy
             </h3>
-            {!hasAnyHistory && scanHistory.length === 0 ? (
+            {!hasAnyHistory ? (
               emptyState("Chưa có lịch sử làm việc", "")
             ) : (
               <div className="space-y-3">
-                {scanHistory.map((item) => (
-                  <div
-                    key={item.id}
-                    className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900"
-                  >
-                    <div className="flex items-start gap-3">
-                      <span
-                        className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl ${
-                          item.is_clean
-                            ? "bg-emerald-50 text-emerald-600 dark:bg-emerald-500/15 dark:text-emerald-400"
-                            : "bg-amber-50 text-amber-600 dark:bg-amber-500/15 dark:text-amber-400"
-                        }`}
-                      >
-                        <Database className="h-4 w-4" />
-                      </span>
-                      <div>
-                        <p className="font-bold text-slate-900 dark:text-white">
-                          {item.dataset_name}{" "}
-                          <span className="ml-1 rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
-                            {item.dry_run ? "Xem trước" : "Đã cách ly"}
-                          </span>
-                        </p>
-                        <p className="text-xs text-slate-500 dark:text-slate-400">
-                          {item.images_found} ảnh · {item.duplicate_groups} nhóm trùng · {item.label_conflicts} xung đột · {item.created_at}
-                        </p>
+                {scanHistory.map((item) => {
+                  const matchedJob =
+                    jobByScanId.get(item.id) ??
+                    (item.report_dir
+                      ? jobByPath.get(normPath(`${item.report_dir}/report.json`))
+                      : undefined);
+                  return (
+                    <div
+                      key={item.id}
+                      className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900"
+                    >
+                      <div className="flex items-start gap-3">
+                        <span
+                          className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl ${
+                            item.is_clean
+                              ? "bg-emerald-50 text-emerald-600 dark:bg-emerald-500/15 dark:text-emerald-400"
+                              : "bg-amber-50 text-amber-600 dark:bg-amber-500/15 dark:text-amber-400"
+                          }`}
+                        >
+                          <Database className="h-4 w-4" />
+                        </span>
+                        <div>
+                          <p className="font-bold text-slate-900 dark:text-white">
+                            {item.dataset_name}{" "}
+                            <span className="ml-1 rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                              {item.dry_run ? "Xem trước" : "Đã cách ly"}
+                            </span>
+                          </p>
+                          <p className="text-xs text-slate-500 dark:text-slate-400">
+                            {item.images_found} ảnh · {item.duplicate_groups} nhóm trùng · {item.label_conflicts} xung đột · {item.created_at}
+                          </p>
+                        </div>
                       </div>
+                      {matchedJob?.status === "done" ? (
+                        <button
+                          type="button"
+                          onClick={() => openJobResult(matchedJob)}
+                          className="rounded-xl bg-orange-50 px-3.5 py-2 text-xs font-bold text-orange-700 transition hover:bg-orange-100 dark:bg-orange-500/15 dark:text-orange-300 dark:hover:bg-orange-500/25"
+                        >
+                          Xem kết quả
+                        </button>
+                      ) : (
+                        item.report_dir && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setReportPathInput(`${item.report_dir}/report.json`);
+                              setLoadModalOpen(true);
+                            }}
+                            className="rounded-xl bg-orange-50 px-3 py-1.5 text-xs font-bold text-orange-700 transition hover:bg-orange-100 dark:bg-orange-500/15 dark:text-orange-300 dark:hover:bg-orange-500/25"
+                          >
+                            Mở báo cáo
+                          </button>
+                        )
+                      )}
                     </div>
-                    {item.report_dir && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setReportPathInput(`${item.report_dir}/report.json`);
-                          setLoadModalOpen(true);
-                        }}
-                        className="rounded-xl bg-orange-50 px-3 py-1.5 text-xs font-bold text-orange-700 transition hover:bg-orange-100 dark:bg-orange-500/15 dark:text-orange-300 dark:hover:bg-orange-500/25"
-                      >
-                        Mở báo cáo
-                      </button>
-                    )}
-                  </div>
-                ))}
-                {finishedJobs.map((job) => (
+                  );
+                })}
+                {unmatchedFinishedJobs.map((job) => (
                   <div
                     key={job.id}
                     className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900"
