@@ -45,6 +45,7 @@ import {
   fetchMyDatasets,
   fetchNotifications,
   fetchSavedDatasets,
+  fetchSavedPosts,
   fetchScanHistory,
   fetchScanJob,
   fetchUserSettings,
@@ -58,9 +59,11 @@ import {
   searchDatasetsAndUsers,
   startScanJob,
   subscribeScanJobEvents,
+  unsavePost,
   updateDatasetVisibility,
   updateUserSettings,
   type CleaningPreset,
+  type CommunityPost,
   type NotificationItem,
   type ScanHistoryItem,
   type ScanJobStatus,
@@ -228,6 +231,7 @@ export default function App() {
     setAuthUser(null);
     setNotifications([]);
     setUnreadNotifCount(0);
+    setSavedPosts([]);
     setSection("home");
     if (token) void logoutAccount(token).catch(() => {});
     showToast("Đã đăng xuất.");
@@ -299,6 +303,8 @@ export default function App() {
   }, []);
   const [recentReports, setRecentReports] = useState<{ path: string; name: string; images: number; time: string }[]>([]);
   const [savedItems, setSavedItems] = useState<{ id: string; title: string; subtitle: string; reportPath?: string }[]>([]);
+  const [savedPosts, setSavedPosts] = useState<CommunityPost[]>([]);
+  const [savedTab, setSavedTab] = useState<"datasets" | "posts">("datasets");
   const [myDbDatasets, setMyDbDatasets] = useState<DatasetCardData[]>([]);
   const [visibilityOverrides, setVisibilityOverrides] = useState<Record<string, "private" | "public">>({});
   const [shareTarget, setShareTarget] = useState<DatasetCardData | null>(null);
@@ -372,6 +378,7 @@ export default function App() {
       setScanHistory([]);
       setNotifications([]);
       setUnreadNotifCount(0);
+      setSavedPosts([]);
       return;
     }
     let active = true;
@@ -403,6 +410,11 @@ export default function App() {
         }
       })
       .catch(() => {});
+    fetchSavedPosts()
+      .then((res) => {
+        if (active) setSavedPosts(res.items);
+      })
+      .catch(() => {});
     fetchUserSettings()
       .then((s) => {
         if (!active) return;
@@ -415,6 +427,13 @@ export default function App() {
       active = false;
     };
   }, [authUser, bgJobs.length]);
+
+  useEffect(() => {
+    if (!authUser || section !== "saved") return;
+    fetchSavedPosts()
+      .then((res) => setSavedPosts(res.items))
+      .catch(() => {});
+  }, [authUser, section]);
 
   const persistSettings = (next: { theme: "light" | "dark"; default_lang: "vi" | "en" | "zh"; default_dry_run: boolean }) => {
     if (!authUser) return;
@@ -1559,29 +1578,122 @@ export default function App() {
     if (section === "saved") {
       return (
         <div className="space-y-5">
-          <h2 className="text-2xl font-bold text-slate-900 dark:text-white">Đã lưu</h2>
-          {savedItems.length === 0 ? (
-            emptyState("Chưa có mục nào được lưu", "")
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h2 className="text-2xl font-bold text-slate-900 dark:text-white">Đã lưu</h2>
+            <div className="inline-flex rounded-xl border border-slate-200 bg-white p-1 dark:border-slate-800 dark:bg-slate-900">
+              <button
+                type="button"
+                onClick={() => setSavedTab("datasets")}
+                className={`rounded-lg px-3.5 py-1.5 text-xs font-bold transition ${
+                  savedTab === "datasets"
+                    ? "bg-orange-600 text-white shadow-xs"
+                    : "text-slate-600 hover:text-orange-600 dark:text-slate-300"
+                }`}
+              >
+                Dataset ({savedItems.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSavedTab("posts");
+                  if (authUser) {
+                    fetchSavedPosts()
+                      .then((res) => setSavedPosts(res.items))
+                      .catch(() => {});
+                  }
+                }}
+                className={`rounded-lg px-3.5 py-1.5 text-xs font-bold transition ${
+                  savedTab === "posts"
+                    ? "bg-orange-600 text-white shadow-xs"
+                    : "text-slate-600 hover:text-orange-600 dark:text-slate-300"
+                }`}
+              >
+                Bài viết ({savedPosts.length})
+              </button>
+            </div>
+          </div>
+
+          {savedTab === "datasets" ? (
+            savedItems.length === 0 ? (
+              emptyState("Chưa có dataset nào được lưu", "")
+            ) : (
+              <div className="space-y-3">
+                {savedItems.map((item) => (
+                  <div key={item.id} className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+                    <div>
+                      <p className="font-bold text-slate-800 dark:text-slate-100">{item.title}</p>
+                      <p className="text-xs text-slate-500 dark:text-slate-400">{item.subtitle}</p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSavedItems((prev) => prev.filter((s) => s.id !== item.id));
+                        if (!item.id.startsWith("current-") && !item.id.includes("\\") && !item.id.includes("/")) {
+                          void removeDatasetBookmark(item.id).catch(() => {});
+                        }
+                      }}
+                      className="rounded-xl px-3 py-1.5 text-xs font-semibold text-red-600 hover:bg-red-50 dark:hover:bg-red-500/10"
+                    >
+                      Bỏ lưu
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )
+          ) : savedPosts.length === 0 ? (
+            emptyState("Chưa có bài viết nào được lưu", "")
           ) : (
             <div className="space-y-3">
-              {savedItems.map((item) => (
-                <div key={item.id} className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
-                  <div>
-                    <p className="font-bold text-slate-800 dark:text-slate-100">{item.title}</p>
-                    <p className="text-xs text-slate-500 dark:text-slate-400">{item.subtitle}</p>
+              {savedPosts.map((post) => (
+                <div
+                  key={post.id}
+                  className="flex flex-wrap items-start justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="rounded-full bg-orange-50 px-2 py-0.5 text-[10px] font-bold text-orange-700 dark:bg-orange-500/15 dark:text-orange-300">
+                        {
+                          {
+                            discussion: "Thảo luận",
+                            showcase: "Showcase",
+                            preset: "Preset",
+                            question: "Hỏi đáp",
+                            guide: "Hướng dẫn",
+                          }[post.category]
+                        }
+                      </span>
+                      <span className="text-[11px] text-slate-400">
+                        {post.author.display_name} (@{post.author.username}) · {post.created_at}
+                      </span>
+                    </div>
+                    <p className="mt-1.5 font-bold text-slate-800 dark:text-slate-100">{post.title}</p>
+                    <p className="mt-0.5 line-clamp-2 text-xs text-slate-500 dark:text-slate-400">
+                      {post.content}
+                    </p>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSavedItems((prev) => prev.filter((s) => s.id !== item.id));
-                      if (!item.id.startsWith("current-") && !item.id.includes("\\") && !item.id.includes("/")) {
-                        void removeDatasetBookmark(item.id).catch(() => {});
-                      }
-                    }}
-                    className="rounded-xl px-3 py-1.5 text-xs font-semibold text-red-600 hover:bg-red-50 dark:hover:bg-red-500/10"
-                  >
-                    Bỏ lưu
-                  </button>
+                  <div className="flex shrink-0 items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSection("community");
+                        setCommunityTab("posts");
+                      }}
+                      className="rounded-xl bg-orange-50 px-3 py-1.5 text-xs font-bold text-orange-700 hover:bg-orange-100 dark:bg-orange-500/15 dark:text-orange-300"
+                    >
+                      Mở bài viết
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const prev = savedPosts;
+                        setSavedPosts((cur) => cur.filter((p) => p.id !== post.id));
+                        void unsavePost(post.id).catch(() => setSavedPosts(prev));
+                      }}
+                      className="rounded-xl px-3 py-1.5 text-xs font-semibold text-red-600 hover:bg-red-50 dark:hover:bg-red-500/10"
+                    >
+                      Bỏ lưu
+                    </button>
+                  </div>
                 </div>
               ))}
             </div>
@@ -2715,8 +2827,8 @@ export default function App() {
                     ? report.duplicate_groups
                     : id === "yourwork" && runningJobs.length > 0
                       ? runningJobs.length
-                      : id === "saved" && savedItems.length > 0
-                        ? savedItems.length
+                      : id === "saved" && savedItems.length + savedPosts.length > 0
+                        ? savedItems.length + savedPosts.length
                         : undefined;
                 return (
                   <button

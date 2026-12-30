@@ -450,6 +450,10 @@ export function unsavePost(postId: string): Promise<{ ok: boolean; id: string; s
   return jsonRequest(`/api/posts/${encodeURIComponent(postId)}/save`, { method: "DELETE" });
 }
 
+export function fetchSavedPosts(limit = 50): Promise<{ items: CommunityPost[] }> {
+  return jsonRequest<{ items: CommunityPost[] }>(`/api/saved-posts?limit=${encodeURIComponent(String(limit))}`);
+}
+
 export function createPostComment(
   postId: string,
   payload: { content: string; parent_id?: string | null },
