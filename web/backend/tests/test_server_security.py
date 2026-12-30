@@ -696,6 +696,107 @@ class TestBackendSecurityAndDb(unittest.TestCase):
         self.assertEqual(self.client.delete(f"/api/posts/{pid}", headers=h1).status_code, 200)
         self.assertEqual(self.client.get(f"/api/posts/{pid}", headers=h2).status_code, 404)
 
+    def test_datasets_crud_follows_pinned_social_links_and_skills(self):
+        tok1, u1 = server._auth_repo.register(
+            username="crudu1", email="crud1@example.com", password="Password123!", display_name="User One"
+        )
+        tok2, u2 = server._auth_repo.register(
+            username="crudu2", email="crud2@example.com", password="Password123!", display_name="User Two"
+        )
+        h1 = {"Authorization": f"Bearer {tok1}"}
+        h2 = {"Authorization": f"Bearer {tok2}"}
+
+        # Dataset CRUD (owner only, updates user_profiles.datasets_count)
+        r_ds = self.client.post(
+            "/api/datasets",
+            headers=h1,
+            json={
+                "title": "Helmet Safety VN",
+                "description": "Ảnh giao thông đô thị",
+                "format": "YOLO",
+                "visibility": "public",
+                "samples_count": 500,
+                "tags": ["helmet", "#YOLO", "helmet"],
+            },
+        )
+        self.assertEqual(r_ds.status_code, 201)
+        ds_id = r_ds.json()["id"]
+        self.assertEqual(sorted(r_ds.json()["tags"]), ["YOLO", "helmet"])
+        self.assertEqual(self.client.get(f"/api/profiles/{u1.id}").json()["datasets_count"], 1)
+
+        # Cross-user update/delete blocked (403)
+        self.assertEqual(self.client.put(f"/api/datasets/{ds_id}", headers=h2, json={"title": "Bad"}).status_code, 403)
+        self.assertEqual(self.client.delete(f"/api/datasets/{ds_id}", headers=h2).status_code, 403)
+
+        r_upd = self.client.put(
+            f"/api/datasets/{ds_id}",
+            headers=h1,
+            json={"title": "Helmet Safety v2", "tags": ["safety"]},
+        )
+        self.assertEqual(r_upd.status_code, 200)
+        self.assertEqual(r_upd.json()["title"], "Helmet Safety v2")
+        self.assertEqual(r_upd.json()["tags"], ["safety"])
+
+        # Follow / unfollow (self-follow 400, idempotent counters, notification)
+        self.assertEqual(self.client.post(f"/api/profiles/{u1.id}/follow", headers=h1).status_code, 400)
+        self.assertEqual(self.client.post(f"/api/profiles/{u1.id}/follow", headers=h2).json()["followers_count"], 1)
+        self.assertEqual(self.client.post(f"/api/profiles/{u1.id}/follow", headers=h2).json()["followers_count"], 1)
+        p1 = self.client.get(f"/api/profiles/{u1.id}", headers=h2).json()
+        self.assertTrue(p1["is_following"])
+        self.assertEqual(p1["followers_count"], 1)
+        self.assertEqual(self.client.get(f"/api/profiles/{u2.id}").json()["following_count"], 1)
+        self.assertEqual([x["id"] for x in self.client.get(f"/api/profiles/{u1.id}/followers").json()["items"]], [u2.id])
+        self.assertEqual([x["id"] for x in self.client.get(f"/api/profiles/{u2.id}/following").json()["items"]], [u1.id])
+        self.assertEqual(self.client.delete(f"/api/profiles/{u1.id}/follow", headers=h2).json()["followers_count"], 0)
+
+        # Pinned items CRUD + cross-user RBAC
+        self.assertEqual(
+            self.client.post(f"/api/profiles/{u1.id}/pinned", headers=h2, json={"title": "Hack"}).status_code,
+            403,
+        )
+        r_pin = self.client.post(
+            f"/api/profiles/{u1.id}/pinned",
+            headers=h1,
+            json={"title": "vision-cleanse", "description": "Core tool", "tag_label": "Python", "dataset_id": ds_id},
+        )
+        self.assertEqual(r_pin.status_code, 201)
+        pin_id = r_pin.json()["id"]
+        self.assertEqual(
+            self.client.put(f"/api/profiles/{u1.id}/pinned/{pin_id}", headers=h1, json={"title": "vc-updated"}).json()["title"],
+            "vc-updated",
+        )
+        self.assertEqual(self.client.delete(f"/api/profiles/{u1.id}/pinned/{pin_id}", headers=h1).status_code, 200)
+
+        # Social links CRUD + XSS javascript: URL rejected (400)
+        self.assertEqual(
+            self.client.post(
+                f"/api/profiles/{u1.id}/social-links",
+                headers=h1,
+                json={"platform": "website", "label": "Bad", "url": "javascript:alert(1)"},
+            ).status_code,
+            400,
+        )
+        r_lnk = self.client.post(
+            f"/api/profiles/{u1.id}/social-links",
+            headers=h1,
+            json={"platform": "github", "label": "GitHub", "url": "https://github.com/example"},
+        )
+        self.assertEqual(r_lnk.status_code, 201)
+        lnk_id = r_lnk.json()["id"]
+        self.assertEqual(self.client.delete(f"/api/profiles/{u1.id}/social-links/{lnk_id}", headers=h2).status_code, 403)
+        self.assertEqual(self.client.delete(f"/api/profiles/{u1.id}/social-links/{lnk_id}", headers=h1).status_code, 200)
+
+        # Skills CRUD (idempotent + RBAC)
+        self.assertEqual(self.client.post(f"/api/profiles/{u1.id}/skills", headers=h1, json={"skill": "YOLOv8"}).status_code, 201)
+        self.assertEqual(self.client.post(f"/api/profiles/{u1.id}/skills", headers=h1, json={"skill": "YOLOv8"}).status_code, 201)
+        self.assertEqual(self.client.get(f"/api/profiles/{u1.id}").json()["skills"], ["YOLOv8"])
+        self.assertEqual(self.client.delete(f"/api/profiles/{u1.id}/skills/YOLOv8", headers=h2).status_code, 403)
+        self.assertEqual(self.client.delete(f"/api/profiles/{u1.id}/skills/YOLOv8", headers=h1).status_code, 200)
+
+        # Delete dataset decrements user_profiles.datasets_count
+        self.assertEqual(self.client.delete(f"/api/datasets/{ds_id}", headers=h1).status_code, 200)
+        self.assertEqual(self.client.get(f"/api/profiles/{u1.id}").json()["datasets_count"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()

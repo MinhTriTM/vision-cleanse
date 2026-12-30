@@ -1152,6 +1152,7 @@ export default function App() {
       return (
         <ProfileView
           user={displayUser}
+          currentUserId={authUser.id}
           readOnly={isReadOnly}
           onBackToOwnProfile={() => setViewedUser(null)}
           report={report}

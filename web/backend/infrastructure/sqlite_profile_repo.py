@@ -139,7 +139,7 @@ class SqliteProfileRepository:
 
                 social_rows = con.execute(
                     """
-                    SELECT platform, label, url
+                    SELECT id, platform, label, url
                     FROM user_social_links
                     WHERE user_id = ?
                     ORDER BY sort_order ASC
@@ -198,7 +198,7 @@ class SqliteProfileRepository:
                 for r in pinned_rows
             ],
             social_links=[
-                SocialLink(platform=r["platform"], label=r["label"], url=r["url"])
+                SocialLink(id=r["id"], platform=r["platform"], label=r["label"], url=r["url"])
                 for r in social_rows
             ],
             achievements=[

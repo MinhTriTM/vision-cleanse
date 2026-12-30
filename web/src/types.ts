@@ -161,6 +161,7 @@ export interface ProfilePinnedItem {
 }
 
 export interface ProfileSocialLink {
+  id?: string;
   platform: string;
   label: string;
   url: string;
@@ -193,6 +194,7 @@ export interface UserProfileRecord {
   location: string;
   followers_count: number;
   following_count: number;
+  is_following?: boolean;
   datasets_count: number;
   posts_count: number;
   pinned_items: ProfilePinnedItem[];

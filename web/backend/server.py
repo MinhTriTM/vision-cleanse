@@ -1903,6 +1903,219 @@ def api_my_datasets(request: Request) -> dict[str, Any]:
     return {"items": items}
 
 
+class DatasetCreateRequest(BaseModel):
+    title: str = Field(..., min_length=2, max_length=160)
+    description: str = Field(default="", max_length=1000)
+    format: Literal["YOLO", "COCO", "Classification", "CSV", "Parquet", "JSON"] = "YOLO"
+    version: str = Field(default="v1.0", max_length=32)
+    license: str = Field(default="Nội bộ", max_length=64)
+    visibility: Literal["private", "public"] = "private"
+    samples_count: int = Field(default=0, ge=0, le=100_000_000)
+    size_bytes: int = Field(default=0, ge=0)
+    is_labeled: bool = False
+    tags: list[str] = Field(default_factory=list, max_length=5)
+
+
+class DatasetUpdateRequest(BaseModel):
+    title: str | None = Field(default=None, min_length=2, max_length=160)
+    description: str | None = Field(default=None, max_length=1000)
+    format: Literal["YOLO", "COCO", "Classification", "CSV", "Parquet", "JSON"] | None = None
+    version: str | None = Field(default=None, max_length=32)
+    license: str | None = Field(default=None, max_length=64)
+    visibility: Literal["private", "public"] | None = None
+    samples_count: int | None = Field(default=None, ge=0, le=100_000_000)
+    size_bytes: int | None = Field(default=None, ge=0)
+    is_labeled: bool | None = None
+    tags: list[str] | None = Field(default=None, max_length=5)
+
+
+def _ensure_user_profile_row(con: sqlite3.Connection, user_id: str) -> None:
+    con.execute(
+        "INSERT INTO user_profiles (user_id) VALUES (?) ON CONFLICT(user_id) DO NOTHING",
+        (user_id,),
+    )
+
+
+def _format_dataset_row(r: sqlite3.Row, access_level: str) -> dict[str, Any]:
+    return {
+        "id": r["id"],
+        "title": r["title"],
+        "description": r["description"],
+        "thumbnailUrl": r["thumbnail_url"] or None,
+        "thumbnailGradient": r["thumbnail_gradient"] or "from-orange-500 via-orange-400 to-amber-200",
+        "samplesCount": f"{int(r['samples_count']):,}".replace(",", ".") + " ảnh",
+        "sizeLabel": _format_bytes(int(r["size_bytes"])),
+        "format": r["format"],
+        "tags": [tg for tg in str(r["tags_joined"]).split("||") if tg],
+        "author": r["author"],
+        "updatedAt": str(r["updated_at"])[:10],
+        "version": r["version"],
+        "license": r["license"],
+        "labeled": bool(r["is_labeled"]),
+        "missingRate": f"{float(r['missing_rate'] or 0):.1f}%",
+        "qualityScore": r["quality_score"],
+        "downloads": int(r["downloads_count"]),
+        "stars": int(r["stars_count"]),
+        "notebooks": int(r["notebooks_count"]),
+        "reportPath": r["report_path"],
+        "visibility": r["visibility"] if r["visibility"] in ("private", "public") else "private",
+        "accessLevel": access_level,
+    }
+
+
+def _fetch_dataset_with_tags(con: sqlite3.Connection, dataset_id: str) -> sqlite3.Row | None:
+    return con.execute(
+        """
+        SELECT d.id, d.owner_id, d.title, d.description, d.thumbnail_url, d.thumbnail_gradient,
+               d.samples_count, d.size_bytes, d.format, d.author, d.version,
+               d.updated_at, d.license, d.is_labeled, d.missing_rate, d.quality_score,
+               d.downloads_count, d.stars_count, d.notebooks_count,
+               d.report_path, d.visibility,
+               COALESCE(GROUP_CONCAT(t.tag, '||'), '') AS tags_joined
+        FROM datasets d
+        LEFT JOIN dataset_tags t ON t.dataset_id = d.id
+        WHERE d.id = ?
+        GROUP BY d.id
+        """,
+        (dataset_id,),
+    ).fetchone()
+
+
+@app.post("/api/datasets", status_code=201)
+def api_create_dataset(req: DatasetCreateRequest, request: Request) -> dict[str, Any]:
+    """Create a dataset metadata record owned by the current user."""
+    user = _require_auth(request)
+    title = req.title.strip()
+    if len(title) < 2:
+        raise HTTPException(status_code=400, detail="Tên dataset tối thiểu 2 ký tự.")
+    fmt_tag_map = {
+        "YOLO": "YL",
+        "COCO": "CC",
+        "Classification": "CL",
+        "CSV": "CS",
+        "Parquet": "CS",
+        "JSON": "CS",
+    }
+    ds_id = generate_id("DS", fmt_tag_map.get(req.format, "YL"))
+    tags = _normalize_tags(req.tags)
+    with contextlib.closing(_connect_db()) as con:
+        con.execute(
+            """
+            INSERT INTO datasets (
+                id, owner_id, title, description, format, version, license,
+                author, visibility, samples_count, size_bytes, is_labeled, source_type
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'device_zip')
+            """,
+            (
+                ds_id,
+                user.id,
+                title,
+                req.description.strip(),
+                req.format,
+                req.version.strip() or "v1.0",
+                req.license.strip() or "Nội bộ",
+                user.username,
+                req.visibility,
+                req.samples_count,
+                req.size_bytes,
+                1 if req.is_labeled else 0,
+            ),
+        )
+        for tg in tags:
+            con.execute(
+                "INSERT INTO dataset_tags (dataset_id, tag) VALUES (?, ?) ON CONFLICT DO NOTHING",
+                (ds_id, tg),
+            )
+        _ensure_user_profile_row(con, user.id)
+        con.execute(
+            "UPDATE user_profiles SET datasets_count = datasets_count + 1, updated_at = datetime('now') WHERE user_id = ?",
+            (user.id,),
+        )
+        con.execute(
+            "INSERT INTO audit_logs (id, actor_id, action, target_type, target_id, detail_json) VALUES (?, ?, 'dataset:create', 'dataset', ?, ?)",
+            (f"aud-{secrets.token_hex(6)}", user.id, ds_id, json.dumps({"title": title, "visibility": req.visibility})),
+        )
+        con.commit()
+        row = _fetch_dataset_with_tags(con, ds_id)
+    return _format_dataset_row(row, "owner")
+
+
+@app.put("/api/datasets/{dataset_id}")
+def api_update_dataset(dataset_id: str, req: DatasetUpdateRequest, request: Request) -> dict[str, Any]:
+    """Update metadata and tags for a dataset (owner or admin only)."""
+    user = _require_auth(request)
+    with contextlib.closing(_connect_db()) as con:
+        row = _fetch_dataset_with_tags(con, dataset_id)
+        if row is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy dataset.")
+        if row["owner_id"] != user.id and user.role != "admin":
+            raise HTTPException(status_code=403, detail="Bạn chỉ có thể chỉnh sửa dataset của chính mình.")
+        title = req.title.strip() if req.title is not None else str(row["title"])
+        if len(title) < 2:
+            raise HTTPException(status_code=400, detail="Tên dataset tối thiểu 2 ký tự.")
+        con.execute(
+            """
+            UPDATE datasets
+            SET title = ?, description = ?, format = ?, version = ?, license = ?,
+                visibility = ?, samples_count = ?, size_bytes = ?, is_labeled = ?,
+                updated_at = datetime('now')
+            WHERE id = ?
+            """,
+            (
+                title,
+                req.description.strip() if req.description is not None else str(row["description"]),
+                req.format if req.format is not None else str(row["format"]),
+                (req.version.strip() or "v1.0") if req.version is not None else str(row["version"]),
+                (req.license.strip() or "Nội bộ") if req.license is not None else str(row["license"]),
+                req.visibility if req.visibility is not None else str(row["visibility"]),
+                req.samples_count if req.samples_count is not None else int(row["samples_count"]),
+                req.size_bytes if req.size_bytes is not None else int(row["size_bytes"]),
+                (1 if req.is_labeled else 0) if req.is_labeled is not None else int(row["is_labeled"]),
+                dataset_id,
+            ),
+        )
+        if req.tags is not None:
+            con.execute("DELETE FROM dataset_tags WHERE dataset_id = ?", (dataset_id,))
+            for tg in _normalize_tags(req.tags):
+                con.execute(
+                    "INSERT INTO dataset_tags (dataset_id, tag) VALUES (?, ?) ON CONFLICT DO NOTHING",
+                    (dataset_id, tg),
+                )
+        con.execute(
+            "INSERT INTO audit_logs (id, actor_id, action, target_type, target_id, detail_json) VALUES (?, ?, 'dataset:update', 'dataset', ?, ?)",
+            (f"aud-{secrets.token_hex(6)}", user.id, dataset_id, json.dumps({"title": title})),
+        )
+        con.commit()
+        updated = _fetch_dataset_with_tags(con, dataset_id)
+        access = "owner" if updated["owner_id"] == user.id else "editor"
+    return _format_dataset_row(updated, access)
+
+
+@app.delete("/api/datasets/{dataset_id}")
+def api_delete_dataset(dataset_id: str, request: Request) -> dict[str, Any]:
+    """Delete a dataset metadata record (owner or admin only)."""
+    user = _require_auth(request)
+    with contextlib.closing(_connect_db()) as con:
+        row = con.execute("SELECT id, owner_id FROM datasets WHERE id = ?", (dataset_id,)).fetchone()
+        if row is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy dataset.")
+        if row["owner_id"] != user.id and user.role != "admin":
+            raise HTTPException(status_code=403, detail="Bạn chỉ có thể xóa dataset của chính mình.")
+        owner_id = row["owner_id"]
+        con.execute("DELETE FROM datasets WHERE id = ?", (dataset_id,))
+        if owner_id:
+            con.execute(
+                "UPDATE user_profiles SET datasets_count = MAX(0, datasets_count - 1), updated_at = datetime('now') WHERE user_id = ?",
+                (owner_id,),
+            )
+        con.execute(
+            "INSERT INTO audit_logs (id, actor_id, action, target_type, target_id, detail_json) VALUES (?, ?, 'dataset:delete', 'dataset', ?, '{}')",
+            (f"aud-{secrets.token_hex(6)}", user.id, dataset_id),
+        )
+        con.commit()
+    return {"ok": True, "id": dataset_id}
+
+
 @app.patch("/api/datasets/{dataset_id}/visibility")
 def api_update_dataset_visibility(
     dataset_id: str,
@@ -2139,7 +2352,373 @@ def api_get_profile(user_id: str, request: Request) -> dict[str, Any]:
     # Hide personal email from non-owners
     if viewer is None or (viewer.id != user_id and viewer.role != "admin"):
         payload["email"] = ""
+    is_following = False
+    if viewer is not None and viewer.id != user_id:
+        with contextlib.closing(_connect_db()) as con:
+            is_following = (
+                con.execute(
+                    "SELECT 1 FROM user_follows WHERE follower_id = ? AND followee_id = ?",
+                    (viewer.id, user_id),
+                ).fetchone()
+                is not None
+            )
+    payload["is_following"] = is_following
     return payload
+
+
+def _validate_http_url(raw_url: str, *, field_label: str = "URL") -> str:
+    url = raw_url.strip()
+    if not (url.startswith("https://") or url.startswith("http://")) or len(url) > 300:
+        raise HTTPException(
+            status_code=400,
+            detail=f"{field_label} phải bắt đầu bằng http:// hoặc https:// (tối đa 300 ký tự).",
+        )
+    return url
+
+
+def _assert_profile_owner(user: Any, user_id: str) -> None:
+    if user.id != user_id and user.role != "admin":
+        raise HTTPException(status_code=403, detail="Bạn chỉ có thể chỉnh sửa hồ sơ của chính mình.")
+
+
+@app.post("/api/profiles/{target_user_id}/follow")
+def api_follow_user(target_user_id: str, request: Request) -> dict[str, Any]:
+    viewer = _require_auth(request)
+    if viewer.id == target_user_id:
+        raise HTTPException(status_code=400, detail="Không thể tự theo dõi chính mình.")
+    with contextlib.closing(_connect_db()) as con:
+        target = con.execute(
+            "SELECT id, username FROM users WHERE id = ? AND status = 'active'",
+            (target_user_id,),
+        ).fetchone()
+        if target is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy người dùng.")
+        cur = con.execute(
+            "INSERT INTO user_follows (follower_id, followee_id) VALUES (?, ?) ON CONFLICT DO NOTHING",
+            (viewer.id, target_user_id),
+        )
+        inserted = cur.rowcount > 0
+        if inserted:
+            _ensure_user_profile_row(con, viewer.id)
+            _ensure_user_profile_row(con, target_user_id)
+            con.execute(
+                "UPDATE user_profiles SET following_count = following_count + 1, updated_at = datetime('now') WHERE user_id = ?",
+                (viewer.id,),
+            )
+            con.execute(
+                "UPDATE user_profiles SET followers_count = followers_count + 1, updated_at = datetime('now') WHERE user_id = ?",
+                (target_user_id,),
+            )
+        cnt_row = con.execute(
+            "SELECT COALESCE(followers_count, 0) AS fc FROM user_profiles WHERE user_id = ?",
+            (target_user_id,),
+        ).fetchone()
+        followers_count = int(cnt_row["fc"]) if cnt_row is not None else 0
+        con.commit()
+    if inserted:
+        _create_notification(
+            user_id=target_user_id,
+            ntype="community",
+            title=f"@{viewer.username} đã theo dõi bạn",
+            body=f"{viewer.display_name} bắt đầu theo dõi hồ sơ của bạn.",
+            target_type="profile",
+            target_id=viewer.id,
+        )
+    return {"ok": True, "is_following": True, "followers_count": followers_count}
+
+
+@app.delete("/api/profiles/{target_user_id}/follow")
+def api_unfollow_user(target_user_id: str, request: Request) -> dict[str, Any]:
+    viewer = _require_auth(request)
+    with contextlib.closing(_connect_db()) as con:
+        cur = con.execute(
+            "DELETE FROM user_follows WHERE follower_id = ? AND followee_id = ?",
+            (viewer.id, target_user_id),
+        )
+        if cur.rowcount > 0:
+            con.execute(
+                "UPDATE user_profiles SET following_count = MAX(0, following_count - 1), updated_at = datetime('now') WHERE user_id = ?",
+                (viewer.id,),
+            )
+            con.execute(
+                "UPDATE user_profiles SET followers_count = MAX(0, followers_count - 1), updated_at = datetime('now') WHERE user_id = ?",
+                (target_user_id,),
+            )
+        cnt_row = con.execute(
+            "SELECT COALESCE(followers_count, 0) AS fc FROM user_profiles WHERE user_id = ?",
+            (target_user_id,),
+        ).fetchone()
+        followers_count = int(cnt_row["fc"]) if cnt_row is not None else 0
+        con.commit()
+    return {"ok": True, "is_following": False, "followers_count": followers_count}
+
+
+@app.get("/api/profiles/{user_id}/followers")
+def api_list_followers(user_id: str, limit: int = Query(default=30, ge=1, le=100)) -> dict[str, Any]:
+    with contextlib.closing(_connect_db()) as con:
+        rows = con.execute(
+            """
+            SELECT u.id, u.username, u.display_name, u.avatar_url, f.created_at
+            FROM user_follows f
+            JOIN users u ON u.id = f.follower_id
+            WHERE f.followee_id = ? AND u.status = 'active'
+            ORDER BY f.created_at DESC
+            LIMIT ?
+            """,
+            (user_id, limit),
+        ).fetchall()
+    return {
+        "items": [
+            {
+                "id": str(r["id"]),
+                "username": str(r["username"]),
+                "display_name": str(r["display_name"]),
+                "avatar_url": r["avatar_url"] or None,
+                "created_at": str(r["created_at"]),
+            }
+            for r in rows
+        ]
+    }
+
+
+@app.get("/api/profiles/{user_id}/following")
+def api_list_following(user_id: str, limit: int = Query(default=30, ge=1, le=100)) -> dict[str, Any]:
+    with contextlib.closing(_connect_db()) as con:
+        rows = con.execute(
+            """
+            SELECT u.id, u.username, u.display_name, u.avatar_url, f.created_at
+            FROM user_follows f
+            JOIN users u ON u.id = f.followee_id
+            WHERE f.follower_id = ? AND u.status = 'active'
+            ORDER BY f.created_at DESC
+            LIMIT ?
+            """,
+            (user_id, limit),
+        ).fetchall()
+    return {
+        "items": [
+            {
+                "id": str(r["id"]),
+                "username": str(r["username"]),
+                "display_name": str(r["display_name"]),
+                "avatar_url": r["avatar_url"] or None,
+                "created_at": str(r["created_at"]),
+            }
+            for r in rows
+        ]
+    }
+
+
+_SAFE_DOT_COLORS = {
+    "bg-orange-500",
+    "bg-amber-500",
+    "bg-emerald-500",
+    "bg-sky-500",
+    "bg-rose-500",
+    "bg-slate-500",
+}
+
+
+class PinnedItemRequest(BaseModel):
+    title: str = Field(..., min_length=1, max_length=120)
+    description: str = Field(default="", max_length=400)
+    visibility: Literal["Public", "Internal", "Private"] = "Public"
+    forked_from: str | None = Field(default=None, max_length=120)
+    tag_label: str = Field(default="YOLO", max_length=40)
+    dot_color: str = Field(default="bg-orange-500", max_length=32)
+    target_url: str | None = Field(default=None, max_length=300)
+    dataset_id: str | None = Field(default=None, max_length=64)
+
+
+class SocialLinkCreateRequest(BaseModel):
+    platform: Literal["github", "orcid", "facebook", "linkedin", "scholar", "kaggle", "website"] = "website"
+    label: str = Field(..., min_length=1, max_length=80)
+    url: str = Field(..., min_length=8, max_length=300)
+
+
+class SkillCreateRequest(BaseModel):
+    skill: str = Field(..., min_length=1, max_length=40)
+
+
+@app.post("/api/profiles/{user_id}/pinned", status_code=201)
+def api_add_pinned_item(user_id: str, req: PinnedItemRequest, request: Request) -> dict[str, Any]:
+    user = _require_auth(request)
+    _assert_profile_owner(user, user_id)
+    title = req.title.strip()
+    if not title:
+        raise HTTPException(status_code=400, detail="Tên mục ghim không được để trống.")
+    dot_color = req.dot_color if req.dot_color in _SAFE_DOT_COLORS else "bg-orange-500"
+    target_url = _validate_http_url(req.target_url, field_label="Đường dẫn") if req.target_url and req.target_url.strip() else None
+    item_id = f"pin-{secrets.token_hex(6)}"
+    with contextlib.closing(_connect_db()) as con:
+        cnt = int(con.execute("SELECT COUNT(*) FROM user_pinned_items WHERE user_id = ?", (user_id,)).fetchone()[0])
+        if cnt >= 6:
+            raise HTTPException(status_code=400, detail="Chỉ có thể ghim tối đa 6 mục trên hồ sơ.")
+        if req.dataset_id and req.dataset_id.strip() and not _can_view_dataset(con, req.dataset_id.strip(), user):
+            raise HTTPException(status_code=404, detail="Không tìm thấy dataset để ghim.")
+        con.execute(
+            """
+            INSERT INTO user_pinned_items (
+                id, user_id, dataset_id, title, description, visibility,
+                forked_from, tag_label, dot_color, target_url, sort_order
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                item_id,
+                user_id,
+                req.dataset_id.strip() if req.dataset_id and req.dataset_id.strip() else None,
+                title,
+                req.description.strip(),
+                req.visibility,
+                req.forked_from.strip() if req.forked_from and req.forked_from.strip() else None,
+                req.tag_label.strip() or "YOLO",
+                dot_color,
+                target_url,
+                cnt,
+            ),
+        )
+        con.commit()
+    return {
+        "id": item_id,
+        "title": title,
+        "description": req.description.strip(),
+        "visibility": req.visibility,
+        "forked_from": req.forked_from.strip() if req.forked_from and req.forked_from.strip() else None,
+        "tag_label": req.tag_label.strip() or "YOLO",
+        "dot_color": dot_color,
+    }
+
+
+@app.put("/api/profiles/{user_id}/pinned/{item_id}")
+def api_update_pinned_item(user_id: str, item_id: str, req: PinnedItemRequest, request: Request) -> dict[str, Any]:
+    user = _require_auth(request)
+    _assert_profile_owner(user, user_id)
+    title = req.title.strip()
+    if not title:
+        raise HTTPException(status_code=400, detail="Tên mục ghim không được để trống.")
+    dot_color = req.dot_color if req.dot_color in _SAFE_DOT_COLORS else "bg-orange-500"
+    target_url = _validate_http_url(req.target_url, field_label="Đường dẫn") if req.target_url and req.target_url.strip() else None
+    with contextlib.closing(_connect_db()) as con:
+        cur = con.execute(
+            """
+            UPDATE user_pinned_items
+            SET title = ?, description = ?, visibility = ?, forked_from = ?,
+                tag_label = ?, dot_color = ?, target_url = ?
+            WHERE id = ? AND user_id = ?
+            """,
+            (
+                title,
+                req.description.strip(),
+                req.visibility,
+                req.forked_from.strip() if req.forked_from and req.forked_from.strip() else None,
+                req.tag_label.strip() or "YOLO",
+                dot_color,
+                target_url,
+                item_id,
+                user_id,
+            ),
+        )
+        con.commit()
+    if cur.rowcount == 0:
+        raise HTTPException(status_code=404, detail="Không tìm thấy mục đã ghim.")
+    return {
+        "id": item_id,
+        "title": title,
+        "description": req.description.strip(),
+        "visibility": req.visibility,
+        "forked_from": req.forked_from.strip() if req.forked_from and req.forked_from.strip() else None,
+        "tag_label": req.tag_label.strip() or "YOLO",
+        "dot_color": dot_color,
+    }
+
+
+@app.delete("/api/profiles/{user_id}/pinned/{item_id}")
+def api_delete_pinned_item(user_id: str, item_id: str, request: Request) -> dict[str, Any]:
+    user = _require_auth(request)
+    _assert_profile_owner(user, user_id)
+    with contextlib.closing(_connect_db()) as con:
+        cur = con.execute(
+            "DELETE FROM user_pinned_items WHERE id = ? AND user_id = ?",
+            (item_id, user_id),
+        )
+        con.commit()
+    if cur.rowcount == 0:
+        raise HTTPException(status_code=404, detail="Không tìm thấy mục đã ghim.")
+    return {"ok": True, "id": item_id}
+
+
+@app.post("/api/profiles/{user_id}/social-links", status_code=201)
+def api_add_social_link(user_id: str, req: SocialLinkCreateRequest, request: Request) -> dict[str, Any]:
+    user = _require_auth(request)
+    _assert_profile_owner(user, user_id)
+    label = req.label.strip()
+    if not label:
+        raise HTTPException(status_code=400, detail="Nhãn liên kết không được để trống.")
+    safe_url = _validate_http_url(req.url, field_label="Liên kết")
+    link_id = f"lnk-{secrets.token_hex(6)}"
+    with contextlib.closing(_connect_db()) as con:
+        cnt = int(con.execute("SELECT COUNT(*) FROM user_social_links WHERE user_id = ?", (user_id,)).fetchone()[0])
+        if cnt >= 10:
+            raise HTTPException(status_code=400, detail="Chỉ có thể thêm tối đa 10 liên kết.")
+        con.execute(
+            "INSERT INTO user_social_links (id, user_id, platform, label, url, sort_order) VALUES (?, ?, ?, ?, ?, ?)",
+            (link_id, user_id, req.platform, label, safe_url, cnt),
+        )
+        con.commit()
+    return {"id": link_id, "platform": req.platform, "label": label, "url": safe_url}
+
+
+@app.delete("/api/profiles/{user_id}/social-links/{link_id}")
+def api_delete_social_link(user_id: str, link_id: str, request: Request) -> dict[str, Any]:
+    user = _require_auth(request)
+    _assert_profile_owner(user, user_id)
+    with contextlib.closing(_connect_db()) as con:
+        cur = con.execute(
+            "DELETE FROM user_social_links WHERE id = ? AND user_id = ?",
+            (link_id, user_id),
+        )
+        con.commit()
+    if cur.rowcount == 0:
+        raise HTTPException(status_code=404, detail="Không tìm thấy liên kết.")
+    return {"ok": True, "id": link_id}
+
+
+@app.post("/api/profiles/{user_id}/skills", status_code=201)
+def api_add_user_skill(user_id: str, req: SkillCreateRequest, request: Request) -> dict[str, Any]:
+    user = _require_auth(request)
+    _assert_profile_owner(user, user_id)
+    skill = req.skill.strip()
+    if not skill or len(skill) > 40:
+        raise HTTPException(status_code=400, detail="Kỹ năng phải từ 1 đến 40 ký tự.")
+    with contextlib.closing(_connect_db()) as con:
+        cnt = int(con.execute("SELECT COUNT(*) FROM user_skills WHERE user_id = ?", (user_id,)).fetchone()[0])
+        exists = con.execute(
+            "SELECT 1 FROM user_skills WHERE user_id = ? AND skill = ?",
+            (user_id, skill),
+        ).fetchone()
+        if exists is None and cnt >= 20:
+            raise HTTPException(status_code=400, detail="Chỉ có thể thêm tối đa 20 kỹ năng.")
+        con.execute(
+            "INSERT INTO user_skills (user_id, skill) VALUES (?, ?) ON CONFLICT DO NOTHING",
+            (user_id, skill),
+        )
+        con.commit()
+    return {"ok": True, "skill": skill}
+
+
+@app.delete("/api/profiles/{user_id}/skills/{skill}")
+def api_delete_user_skill(user_id: str, skill: str, request: Request) -> dict[str, Any]:
+    user = _require_auth(request)
+    _assert_profile_owner(user, user_id)
+    with contextlib.closing(_connect_db()) as con:
+        cur = con.execute(
+            "DELETE FROM user_skills WHERE user_id = ? AND skill = ?",
+            (user_id, skill),
+        )
+        con.commit()
+    if cur.rowcount == 0:
+        raise HTTPException(status_code=404, detail="Không tìm thấy kỹ năng.")
+    return {"ok": True, "skill": skill}
 
 
 @app.put("/api/profiles/{user_id}")

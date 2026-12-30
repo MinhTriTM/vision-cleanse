@@ -68,6 +68,7 @@ class SocialLink:
     platform: str
     label: str
     url: str
+    id: str = ""
 
 
 @dataclass

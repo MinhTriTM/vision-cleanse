@@ -13,13 +13,29 @@ import {
   Loader2,
   Mail,
   MapPin,
+  Plus,
   ShieldCheck,
   Sparkles,
+  Trash2,
   Upload,
+  UserCheck,
+  UserPlus,
   Users,
   X,
 } from "lucide-react";
-import { fetchProfile, updateProfile, uploadProfileAvatar } from "../api";
+import {
+  addPinnedItem,
+  addSocialLink,
+  addUserSkill,
+  deletePinnedItem,
+  deleteSocialLink,
+  deleteUserSkill,
+  fetchProfile,
+  followUser,
+  unfollowUser,
+  updateProfile,
+  uploadProfileAvatar,
+} from "../api";
 import type { AuthUser, CleanReport, UserProfileRecord } from "../types";
 
 const PRESET_AVATARS = [
@@ -37,6 +53,7 @@ const PRESET_AVATARS = [
 
 interface ProfileViewProps {
   user: AuthUser;
+  currentUserId?: string;
   readOnly?: boolean;
   onBackToOwnProfile?: () => void;
   report: CleanReport | null;
@@ -70,6 +87,7 @@ function achievementIcon(name: string) {
 
 export default function ProfileView({
   user,
+  currentUserId,
   readOnly = false,
   onBackToOwnProfile,
   report,
@@ -95,6 +113,24 @@ export default function ProfileView({
   const [location, setLocation] = useState("");
   const [email, setEmail] = useState(user.email);
   const [selectedYear, setSelectedYear] = useState(new Date().getFullYear());
+  const [followBusy, setFollowBusy] = useState(false);
+
+  // Social links CRUD state
+  const [addingLink, setAddingLink] = useState(false);
+  const [linkPlatform, setLinkPlatform] = useState<"github" | "orcid" | "facebook" | "linkedin" | "scholar" | "kaggle" | "website">("github");
+  const [linkLabel, setLinkLabel] = useState("");
+  const [linkUrl, setLinkUrl] = useState("");
+
+  // Pinned items CRUD state
+  const [addingPin, setAddingPin] = useState(false);
+  const [pinTitle, setPinTitle] = useState("");
+  const [pinDesc, setPinDesc] = useState("");
+  const [pinTag, setPinTag] = useState("YOLO");
+  const [pinVis, setPinVis] = useState<"Public" | "Internal" | "Private">("Public");
+
+  // Skills CRUD state
+  const [addingSkill, setAddingSkill] = useState(false);
+  const [newSkill, setNewSkill] = useState("");
 
   useEffect(() => {
     let active = true;
@@ -207,8 +243,115 @@ export default function ProfileView({
   const pinnedList = profile?.pinned_items ?? [];
   const achievements = profile?.achievements ?? [];
   const socialLinks = profile?.social_links ?? [];
+  const skills = profile?.skills ?? [];
   const followers = profile?.followers_count ?? 0;
   const following = profile?.following_count ?? 0;
+  const isFollowing = Boolean(profile?.is_following);
+
+  const handleToggleFollow = async () => {
+    if (!profile || followBusy) return;
+    setFollowBusy(true);
+    try {
+      const res = isFollowing ? await unfollowUser(user.id) : await followUser(user.id);
+      setProfile((prev) =>
+        prev
+          ? { ...prev, is_following: res.is_following, followers_count: res.followers_count }
+          : prev,
+      );
+    } catch (err) {
+      setFeedback({ msg: err instanceof Error ? err.message : "Thao tác thất bại.", kind: "err" });
+    } finally {
+      setFollowBusy(false);
+    }
+  };
+
+  const handleAddSocialLink = async () => {
+    try {
+      const created = await addSocialLink(user.id, {
+        platform: linkPlatform,
+        label: linkLabel.trim(),
+        url: linkUrl.trim(),
+      });
+      setProfile((prev) =>
+        prev ? { ...prev, social_links: [...prev.social_links, created] } : prev,
+      );
+      setLinkLabel("");
+      setLinkUrl("");
+      setAddingLink(false);
+      setFeedback({ msg: "Đã thêm liên kết.", kind: "ok" });
+    } catch (err) {
+      setFeedback({ msg: err instanceof Error ? err.message : "Không thể thêm liên kết.", kind: "err" });
+    }
+  };
+
+  const handleRemoveSocialLink = async (linkId?: string) => {
+    if (!linkId) return;
+    try {
+      await deleteSocialLink(user.id, linkId);
+      setProfile((prev) =>
+        prev ? { ...prev, social_links: prev.social_links.filter((l) => l.id !== linkId) } : prev,
+      );
+    } catch (err) {
+      setFeedback({ msg: err instanceof Error ? err.message : "Không thể xóa liên kết.", kind: "err" });
+    }
+  };
+
+  const handleAddPinned = async () => {
+    try {
+      const created = await addPinnedItem(user.id, {
+        title: pinTitle.trim(),
+        description: pinDesc.trim(),
+        tag_label: pinTag.trim() || "YOLO",
+        visibility: pinVis,
+      });
+      setProfile((prev) =>
+        prev ? { ...prev, pinned_items: [...prev.pinned_items, created] } : prev,
+      );
+      setPinTitle("");
+      setPinDesc("");
+      setAddingPin(false);
+      setFeedback({ msg: "Đã ghim mục mới.", kind: "ok" });
+    } catch (err) {
+      setFeedback({ msg: err instanceof Error ? err.message : "Không thể ghim mục.", kind: "err" });
+    }
+  };
+
+  const handleRemovePinned = async (itemId: string) => {
+    try {
+      await deletePinnedItem(user.id, itemId);
+      setProfile((prev) =>
+        prev ? { ...prev, pinned_items: prev.pinned_items.filter((p) => p.id !== itemId) } : prev,
+      );
+    } catch (err) {
+      setFeedback({ msg: err instanceof Error ? err.message : "Không thể bỏ ghim.", kind: "err" });
+    }
+  };
+
+  const handleAddSkill = async () => {
+    const val = newSkill.trim();
+    if (!val) return;
+    try {
+      await addUserSkill(user.id, val);
+      setProfile((prev) =>
+        prev && !prev.skills.includes(val) ? { ...prev, skills: [...prev.skills, val].sort() } : prev,
+      );
+      setNewSkill("");
+      setAddingSkill(false);
+    } catch (err) {
+      setFeedback({ msg: err instanceof Error ? err.message : "Không thể thêm kỹ năng.", kind: "err" });
+    }
+  };
+
+  const handleRemoveSkill = async (sk: string) => {
+    try {
+      await deleteUserSkill(user.id, sk);
+      setProfile((prev) =>
+        prev ? { ...prev, skills: prev.skills.filter((s) => s !== sk) } : prev,
+      );
+    } catch (err) {
+      setFeedback({ msg: err instanceof Error ? err.message : "Không thể xóa kỹ năng.", kind: "err" });
+    }
+  };
   const initials =
     displayName
       .split(/\s+/)
@@ -333,15 +476,32 @@ export default function ProfileView({
               {bio || "Chưa có giới thiệu ngắn."}
             </p>
             {readOnly ? (
-              onBackToOwnProfile && (
-                <button
-                  type="button"
-                  onClick={onBackToOwnProfile}
-                  className="w-full rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-800 shadow-xs transition hover:border-orange-300 hover:bg-orange-50 hover:text-orange-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:hover:bg-slate-800"
-                >
-                  ← Quay về hồ sơ của bạn
-                </button>
-              )
+              <div className="space-y-2">
+                {currentUserId && currentUserId !== user.id && (
+                  <button
+                    type="button"
+                    disabled={followBusy}
+                    onClick={() => void handleToggleFollow()}
+                    className={`inline-flex w-full items-center justify-center gap-1.5 rounded-xl px-4 py-2 text-sm font-bold shadow-xs transition disabled:opacity-60 ${
+                      isFollowing
+                        ? "border border-orange-300 bg-orange-50 text-orange-700 hover:bg-orange-100 dark:border-orange-500/40 dark:bg-orange-500/15 dark:text-orange-300"
+                        : "bg-orange-600 text-white hover:bg-orange-700"
+                    }`}
+                  >
+                    {isFollowing ? <UserCheck className="h-4 w-4" /> : <UserPlus className="h-4 w-4" />}
+                    {isFollowing ? "Đang theo dõi" : "Theo dõi"}
+                  </button>
+                )}
+                {onBackToOwnProfile && (
+                  <button
+                    type="button"
+                    onClick={onBackToOwnProfile}
+                    className="w-full rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-800 shadow-xs transition hover:border-orange-300 hover:bg-orange-50 hover:text-orange-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:hover:bg-slate-800"
+                  >
+                    ← Quay về hồ sơ của bạn
+                  </button>
+                )}
+              </div>
             ) : (
               <button
                 type="button"
@@ -388,19 +548,159 @@ export default function ProfileView({
             </li>
           )}
           {socialLinks.map((link) => (
-            <li key={link.url} className="flex items-center gap-2.5">
-              <Link2 className="h-4 w-4 shrink-0 text-slate-400" />
-              <a
-                href={link.url}
-                target="_blank"
-                rel="noreferrer"
-                className="truncate text-orange-600 hover:underline dark:text-orange-400"
-              >
-                {link.label}
-              </a>
+            <li key={link.id || link.url} className="flex items-center justify-between gap-2">
+              <div className="flex min-w-0 items-center gap-2.5">
+                <Link2 className="h-4 w-4 shrink-0 text-slate-400" />
+                <a
+                  href={link.url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="truncate text-orange-600 hover:underline dark:text-orange-400"
+                >
+                  {link.label}
+                </a>
+              </div>
+              {!readOnly && link.id && (
+                <button
+                  type="button"
+                  onClick={() => void handleRemoveSocialLink(link.id)}
+                  aria-label="Xóa liên kết"
+                  className="rounded p-0.5 text-slate-400 hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-500/15"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
             </li>
           ))}
         </ul>
+
+        {!readOnly && (
+          <div>
+            {addingLink ? (
+              <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50/70 p-2.5 dark:border-slate-700 dark:bg-slate-800/50">
+                <select
+                  value={linkPlatform}
+                  onChange={(e) => setLinkPlatform(e.target.value as typeof linkPlatform)}
+                  className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs outline-none focus:border-orange-400 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                >
+                  <option value="github">GitHub</option>
+                  <option value="kaggle">Kaggle</option>
+                  <option value="scholar">Google Scholar</option>
+                  <option value="linkedin">LinkedIn</option>
+                  <option value="orcid">ORCID</option>
+                  <option value="facebook">Facebook</option>
+                  <option value="website">Website</option>
+                </select>
+                <input
+                  value={linkLabel}
+                  onChange={(e) => setLinkLabel(e.target.value)}
+                  placeholder="Tên hiển thị"
+                  className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs outline-none focus:border-orange-400 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                />
+                <input
+                  value={linkUrl}
+                  onChange={(e) => setLinkUrl(e.target.value)}
+                  placeholder="https://..."
+                  className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs outline-none focus:border-orange-400 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                />
+                <div className="flex gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setAddingLink(false)}
+                    className="flex-1 rounded-lg border border-slate-200 bg-white py-1 text-[11px] font-semibold text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300"
+                  >
+                    Hủy
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleAddSocialLink()}
+                    className="flex-1 rounded-lg bg-orange-600 py-1 text-[11px] font-bold text-white hover:bg-orange-700"
+                  >
+                    Lưu
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setAddingLink(true)}
+                className="inline-flex items-center gap-1 text-xs font-semibold text-orange-600 hover:underline dark:text-orange-400"
+              >
+                <Plus className="h-3.5 w-3.5" /> Thêm liên kết
+              </button>
+            )}
+          </div>
+        )}
+
+        {/* Skills */}
+        <div className="border-t border-slate-200 pt-4 dark:border-slate-800">
+          <div className="mb-2 flex items-center justify-between">
+            <h3 className="text-sm font-bold text-slate-900 dark:text-white">Kỹ năng</h3>
+            {!readOnly && !addingSkill && (
+              <button
+                type="button"
+                onClick={() => setAddingSkill(true)}
+                className="inline-flex items-center gap-1 text-[11px] font-semibold text-orange-600 hover:underline dark:text-orange-400"
+              >
+                <Plus className="h-3 w-3" /> Thêm
+              </button>
+            )}
+          </div>
+          {addingSkill && !readOnly && (
+            <div className="mb-2 flex gap-1.5">
+              <input
+                value={newSkill}
+                onChange={(e) => setNewSkill(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    void handleAddSkill();
+                  }
+                }}
+                placeholder="VD: YOLOv8, OpenCV"
+                className="flex-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs outline-none focus:border-orange-400 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+              />
+              <button
+                type="button"
+                onClick={() => void handleAddSkill()}
+                className="rounded-lg bg-orange-600 px-2.5 py-1 text-[11px] font-bold text-white"
+              >
+                Lưu
+              </button>
+              <button
+                type="button"
+                onClick={() => setAddingSkill(false)}
+                className="rounded-lg border border-slate-200 px-2 py-1 text-[11px] text-slate-500 dark:border-slate-700"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            </div>
+          )}
+          {skills.length === 0 ? (
+            <p className="text-xs text-slate-500 dark:text-slate-400">Chưa có kỹ năng nào.</p>
+          ) : (
+            <div className="flex flex-wrap gap-1.5">
+              {skills.map((sk) => (
+                <span
+                  key={sk}
+                  className="inline-flex items-center gap-1 rounded-full bg-orange-50 px-2.5 py-0.5 text-[11px] font-semibold text-orange-700 dark:bg-orange-500/15 dark:text-orange-300"
+                >
+                  {sk}
+                  {!readOnly && (
+                    <button
+                      type="button"
+                      onClick={() => void handleRemoveSkill(sk)}
+                      aria-label={`Xóa kỹ năng ${sk}`}
+                      className="rounded-full hover:text-red-600"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  )}
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
 
         {/* Achievements (real from DB only) */}
         <div className="border-t border-slate-200 pt-4 dark:border-slate-800">
@@ -443,18 +743,80 @@ export default function ProfileView({
       {/* Right Column */}
       <div className="min-w-0 space-y-6">
         <section>
-          <div className="mb-3 flex items-center justify-between">
-            <h2 className="text-base font-bold text-slate-900 dark:text-white">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <h2 className="whitespace-nowrap text-base font-bold text-slate-900 dark:text-white">
               Dataset &amp; Dự án đã ghim
             </h2>
-            <button
-              type="button"
-              onClick={onOpenUpload}
-              className="text-xs font-semibold text-orange-600 hover:underline dark:text-orange-400"
-            >
-              Upload dataset mới
-            </button>
+            <div className="flex shrink-0 items-center gap-3">
+              {!readOnly && (
+                <button
+                  type="button"
+                  onClick={() => setAddingPin((v) => !v)}
+                  className="inline-flex items-center gap-1 whitespace-nowrap text-xs font-semibold text-orange-600 hover:underline dark:text-orange-400"
+                >
+                  <Plus className="h-3.5 w-3.5" /> Ghim
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={onOpenUpload}
+                className="whitespace-nowrap text-xs font-semibold text-slate-500 hover:text-orange-600 dark:text-slate-400"
+              >
+                Upload mới
+              </button>
+            </div>
           </div>
+          {addingPin && !readOnly && (
+            <div className="mb-4 space-y-2.5 rounded-2xl border border-orange-200 bg-orange-50/40 p-4 dark:border-orange-500/30 dark:bg-orange-500/10">
+              <div className="grid gap-2 sm:grid-cols-3">
+                <input
+                  value={pinTitle}
+                  onChange={(e) => setPinTitle(e.target.value)}
+                  placeholder="Tên dự án / dataset..."
+                  className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs outline-none focus:border-orange-400 dark:border-slate-700 dark:bg-slate-900 dark:text-white sm:col-span-2"
+                />
+                <select
+                  value={pinVis}
+                  onChange={(e) => setPinVis(e.target.value as typeof pinVis)}
+                  className="rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs outline-none focus:border-orange-400 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                >
+                  <option value="Public">Public</option>
+                  <option value="Internal">Internal</option>
+                  <option value="Private">Private</option>
+                </select>
+              </div>
+              <div className="grid gap-2 sm:grid-cols-3">
+                <input
+                  value={pinDesc}
+                  onChange={(e) => setPinDesc(e.target.value)}
+                  placeholder="Mô tả ngắn..."
+                  className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs outline-none focus:border-orange-400 dark:border-slate-700 dark:bg-slate-900 dark:text-white sm:col-span-2"
+                />
+                <input
+                  value={pinTag}
+                  onChange={(e) => setPinTag(e.target.value)}
+                  placeholder="Nhãn (VD: YOLO)"
+                  className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs outline-none focus:border-orange-400 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                />
+              </div>
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setAddingPin(false)}
+                  className="rounded-lg border border-slate-200 bg-white px-3 py-1 text-xs font-semibold text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300"
+                >
+                  Hủy
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleAddPinned()}
+                  className="rounded-lg bg-orange-600 px-3 py-1 text-xs font-bold text-white hover:bg-orange-700"
+                >
+                  Lưu ghim
+                </button>
+              </div>
+            </div>
+          )}
           {pinnedList.length === 0 ? (
             <div className="rounded-2xl border border-dashed border-slate-300 bg-white px-6 py-10 text-center text-sm text-slate-500 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-400">
               Chưa có dataset hoặc dự án nào được ghim.
@@ -462,17 +824,19 @@ export default function ProfileView({
           ) : (
             <div className="grid gap-4 md:grid-cols-2">
               {pinnedList.map((item) => (
-                <button
+                <div
                   key={item.id}
-                  type="button"
-                  onClick={onOpenDataset}
                   className="flex flex-col justify-between rounded-2xl border border-slate-200/90 bg-white p-4 text-left shadow-xs transition hover:border-orange-300 hover:shadow-md dark:border-slate-800 dark:bg-slate-900 dark:hover:border-orange-500/50"
                 >
-                  <div>
+                  <button
+                    type="button"
+                    onClick={onOpenDataset}
+                    className="block w-full text-left"
+                  >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="inline-flex items-center gap-1.5 truncate text-sm font-bold text-orange-600 dark:text-orange-400">
+                      <span className="inline-flex min-w-0 flex-1 items-center gap-1.5 text-sm font-bold text-orange-600 dark:text-orange-400">
                         <BookOpen className="h-4 w-4 shrink-0 text-slate-400" />
-                        {item.title}
+                        <span className="truncate">{item.title}</span>
                       </span>
                       <span className="shrink-0 rounded-full border border-slate-200 px-2 py-0.5 text-[10px] font-semibold text-slate-500 dark:border-slate-700 dark:text-slate-400">
                         {item.visibility}
@@ -486,12 +850,24 @@ export default function ProfileView({
                     <p className="mt-2 line-clamp-2 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
                       {item.description}
                     </p>
+                  </button>
+                  <div className="mt-3 flex items-center justify-between gap-2 text-xs font-medium text-slate-500 dark:text-slate-400">
+                    <span className="inline-flex items-center gap-2">
+                      <span className={`h-2.5 w-2.5 rounded-full ${item.dot_color}`} />
+                      <span>{item.tag_label}</span>
+                    </span>
+                    {!readOnly && (
+                      <button
+                        type="button"
+                        onClick={() => void handleRemovePinned(item.id)}
+                        aria-label={`Bỏ ghim ${item.title}`}
+                        className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-500/15"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    )}
                   </div>
-                  <div className="mt-3 flex items-center gap-2 text-xs font-medium text-slate-500 dark:text-slate-400">
-                    <span className={`h-2.5 w-2.5 rounded-full ${item.dot_color}`} />
-                    <span>{item.tag_label}</span>
-                  </div>
-                </button>
+                </div>
               ))}
             </div>
           )}

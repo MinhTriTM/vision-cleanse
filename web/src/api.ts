@@ -454,6 +454,113 @@ export function fetchSavedPosts(limit = 50): Promise<{ items: CommunityPost[] }>
   return jsonRequest<{ items: CommunityPost[] }>(`/api/saved-posts?limit=${encodeURIComponent(String(limit))}`);
 }
 
+// ---------- Dataset CRUD ----------
+
+export function createDataset(payload: {
+  title: string;
+  description?: string;
+  format?: "YOLO" | "COCO" | "Classification" | "CSV" | "Parquet" | "JSON";
+  version?: string;
+  license?: string;
+  visibility?: "private" | "public";
+  samples_count?: number;
+  size_bytes?: number;
+  is_labeled?: boolean;
+  tags?: string[];
+}): Promise<DatasetCardData> {
+  return jsonRequest<DatasetCardData>("/api/datasets", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function updateDataset(
+  datasetId: string,
+  payload: Partial<{
+    title: string;
+    description: string;
+    format: "YOLO" | "COCO" | "Classification" | "CSV" | "Parquet" | "JSON";
+    version: string;
+    license: string;
+    visibility: "private" | "public";
+    samples_count: number;
+    size_bytes: number;
+    is_labeled: boolean;
+    tags: string[];
+  }>,
+): Promise<DatasetCardData> {
+  return jsonRequest<DatasetCardData>(`/api/datasets/${encodeURIComponent(datasetId)}`, {
+    method: "PUT",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function deleteDataset(datasetId: string): Promise<{ ok: boolean; id: string }> {
+  return jsonRequest(`/api/datasets/${encodeURIComponent(datasetId)}`, { method: "DELETE" });
+}
+
+// ---------- Profile Follows, Pinned Items, Social Links & Skills ----------
+
+export function followUser(targetUserId: string): Promise<{ ok: boolean; is_following: boolean; followers_count: number }> {
+  return jsonRequest(`/api/profiles/${encodeURIComponent(targetUserId)}/follow`, { method: "POST" });
+}
+
+export function unfollowUser(targetUserId: string): Promise<{ ok: boolean; is_following: boolean; followers_count: number }> {
+  return jsonRequest(`/api/profiles/${encodeURIComponent(targetUserId)}/follow`, { method: "DELETE" });
+}
+
+export function addPinnedItem(
+  userId: string,
+  payload: {
+    title: string;
+    description?: string;
+    visibility?: "Public" | "Internal" | "Private";
+    tag_label?: string;
+    dot_color?: string;
+    target_url?: string;
+  },
+): Promise<{ id: string; title: string; description: string; visibility: string; forked_from: string | null; tag_label: string; dot_color: string }> {
+  return jsonRequest(`/api/profiles/${encodeURIComponent(userId)}/pinned`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function deletePinnedItem(userId: string, itemId: string): Promise<{ ok: boolean; id: string }> {
+  return jsonRequest(`/api/profiles/${encodeURIComponent(userId)}/pinned/${encodeURIComponent(itemId)}`, {
+    method: "DELETE",
+  });
+}
+
+export function addSocialLink(
+  userId: string,
+  payload: { platform: "github" | "orcid" | "facebook" | "linkedin" | "scholar" | "kaggle" | "website"; label: string; url: string },
+): Promise<{ id: string; platform: string; label: string; url: string }> {
+  return jsonRequest(`/api/profiles/${encodeURIComponent(userId)}/social-links`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function deleteSocialLink(userId: string, linkId: string): Promise<{ ok: boolean; id: string }> {
+  return jsonRequest(`/api/profiles/${encodeURIComponent(userId)}/social-links/${encodeURIComponent(linkId)}`, {
+    method: "DELETE",
+  });
+}
+
+export function addUserSkill(userId: string, skill: string): Promise<{ ok: boolean; skill: string }> {
+  return jsonRequest(`/api/profiles/${encodeURIComponent(userId)}/skills`, {
+    method: "POST",
+    body: JSON.stringify({ skill }),
+  });
+}
+
+export function deleteUserSkill(userId: string, skill: string): Promise<{ ok: boolean; skill: string }> {
+  return jsonRequest(`/api/profiles/${encodeURIComponent(userId)}/skills/${encodeURIComponent(skill)}`, {
+    method: "DELETE",
+  });
+}
+
 export function createPostComment(
   postId: string,
   payload: { content: string; parent_id?: string | null },
