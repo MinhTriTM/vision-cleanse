@@ -12,13 +12,15 @@ zero heavy dependencies.
 from __future__ import annotations
 
 import hashlib
+import warnings
 from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageOps
 
 IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".bmp", ".webp", ".tiff", ".tif", ".gif"}
+MAX_IMAGE_PIXELS = 64_000_000  # 64 MP cap prevents decompression-bomb OOM
 
 _CHUNK_SIZE = 1024 * 1024
 
@@ -35,16 +37,42 @@ def file_hash(path: str | Path, algo: str = "md5") -> str:
     return h.hexdigest()
 
 
+def _open_image_safe(path: str | Path) -> Image.Image:
+    """Open an image while blocking decompression bombs."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", Image.DecompressionBombWarning)
+        im = Image.open(path)
+        w, h = im.size
+        if w * h > MAX_IMAGE_PIXELS:
+            im.close()
+            raise ValueError(f"image exceeds pixel limit ({w}x{h} > {MAX_IMAGE_PIXELS} px)")
+        return im
+
+
 def image_size(path: str | Path) -> tuple[int, int]:
-    """Return ``(width, height)`` without fully decoding the image."""
-    with Image.open(path) as im:
-        return im.size
+    """Return EXIF-oriented ``(width, height)`` without fully decoding."""
+    with _open_image_safe(path) as im:
+        exif = im.getexif()
+        orientation = exif.get(274, 1) if exif else 1
+        w, h = im.size
+        return (h, w) if orientation in (5, 6, 7, 8) else (w, h)
+
+
+def _to_rgb_no_black_alpha(im: Image.Image) -> Image.Image:
+    if im.mode in ("RGBA", "LA") or (im.mode == "P" and "transparency" in im.info):
+        rgba = im.convert("RGBA")
+        bg = Image.new("RGB", rgba.size, (255, 255, 255))
+        bg.paste(rgba, mask=rgba.split()[-1])
+        return bg
+    return im.convert("RGB")
 
 
 def _grayscale_pixels(path: str | Path, size: tuple[int, int]) -> np.ndarray:
-    with Image.open(path) as im:
-        im = im.convert("L").resize(size, Image.Resampling.LANCZOS)
-        return np.asarray(im, dtype=np.float64)
+    with _open_image_safe(path) as im:
+        im = ImageOps.exif_transpose(im)
+        rgb = _to_rgb_no_black_alpha(im)
+        im_l = rgb.convert("L").resize(size, Image.Resampling.LANCZOS)
+        return np.asarray(im_l, dtype=np.float64)
 
 
 def _bits_to_int(bits: np.ndarray) -> int:
@@ -118,3 +146,45 @@ def is_blank(path: str | Path) -> bool:
     """
     pixels = _grayscale_pixels(path, (32, 32))
     return float(pixels.std()) < 1.0
+
+
+def extract_features(
+    path: str | Path,
+    hash_algo: str = "md5",
+    hash_size: int = 8,
+    highfreq_factor: int = 4,
+) -> dict:
+    """Single-pass extraction of file hash, size, pHash, dHash, and blank flag.
+
+    Opens and decodes the image once (EXIF-oriented, alpha composited on
+    white) instead of decoding separately per hash/check.
+    """
+    p = Path(path)
+    digest = file_hash(p, hash_algo)
+    size = p.stat().st_size
+    img_size = hash_size * highfreq_factor
+    with _open_image_safe(p) as im:
+        exif = im.getexif()
+        orientation = exif.get(274, 1) if exif else 1
+        raw_w, raw_h = im.size
+        width, height = (raw_h, raw_w) if orientation in (5, 6, 7, 8) else (raw_w, raw_h)
+        oriented = ImageOps.exif_transpose(im)
+        gray = _to_rgb_no_black_alpha(oriented).convert("L")
+        px_dct = np.asarray(gray.resize((img_size, img_size), Image.Resampling.LANCZOS), dtype=np.float64)
+        px_dhash = np.asarray(gray.resize((hash_size + 1, hash_size), Image.Resampling.LANCZOS), dtype=np.float64)
+
+    dct = _dct_matrix(img_size)
+    coeffs = dct @ px_dct @ dct.T
+    low = coeffs[:hash_size, :hash_size]
+    ph = _bits_to_int(low > np.median(low))
+    dh = _bits_to_int(px_dhash[:, 1:] > px_dhash[:, :-1])
+    blank = float(px_dct.std()) < 1.0
+    return {
+        "md5": digest,
+        "phash": ph,
+        "dhash": dh,
+        "width": width,
+        "height": height,
+        "size": size,
+        "blank": blank,
+    }

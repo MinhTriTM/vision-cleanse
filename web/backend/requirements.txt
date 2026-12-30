@@ -1,0 +1,9 @@
+# Backend dependencies for VisionCleanse Web API (FastAPI + SQLite)
+# Install core package alongside this file:
+#   pip install -e . -r web/backend/requirements.txt
+fastapi>=0.115.0
+uvicorn>=0.30.0
+pydantic>=2.8.0
+python-multipart>=0.0.9
+Pillow>=10.0.0
+numpy>=1.26.0

@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import hashlib
 import json
+import math
 import shutil
 from pathlib import Path
 
@@ -31,6 +32,41 @@ def _unquote(value: str) -> str:
     return value
 
 
+def _split_inline(text: str) -> list[str]:
+    """Split a YAML inline list/dict body on commas outside quotes."""
+    parts: list[str] = []
+    buf: list[str] = []
+    in_single = in_double = False
+    for i, ch in enumerate(text):
+        prev = text[i - 1] if i > 0 else ""
+        if ch == "'" and not in_double:
+            in_single = not in_single
+        elif ch == '"' and not in_single and prev != "\\":
+            in_double = not in_double
+        if ch == "," and not in_single and not in_double:
+            piece = "".join(buf).strip()
+            if piece:
+                parts.append(piece)
+            buf = []
+        else:
+            buf.append(ch)
+    tail = "".join(buf).strip()
+    if tail:
+        parts.append(tail)
+    return parts
+
+
+def _pairs_to_names(pairs: list[tuple[int, str]]) -> list[str]:
+    """Convert ``(class_id, name)`` pairs into an index-aligned list."""
+    if not pairs:
+        return []
+    max_id = max(k for k, _ in pairs)
+    out = [""] * (max_id + 1)
+    for k, v in pairs:
+        out[k] = v
+    return out
+
+
 def parse_data_yaml(path: str | Path) -> dict:
     """Parse the small subset of a YOLO ``data.yaml`` that we need.
 
@@ -38,7 +74,8 @@ def parse_data_yaml(path: str | Path) -> dict:
     "split_paths": {split: str}, "path": str | None}`` for
     ``train``/``val``/``test`` entries. ``names`` accepts the list
     form (block ``- name`` or inline ``[a, b]``) and the Ultralytics
-    dict form (block ``0: name`` or inline ``{0: name}``). ``path``
+    dict form (block ``0: name`` or inline ``{0: name}``). Sparse
+    dict IDs are padded with ``""`` so class IDs never shift. ``path``
     is the optional dataset base directory that ``train``/``val``/
     ``test`` are relative to. Everything else is ignored, and
     malformed input never raises: it just yields whatever could be
@@ -49,7 +86,7 @@ def parse_data_yaml(path: str | Path) -> dict:
     split_paths: dict[str, str] = {}
     path_base: str | None = None
     try:
-        lines = Path(path).read_text(encoding="utf-8").splitlines()
+        lines = Path(path).read_text(encoding="utf-8-sig").splitlines()
     except (OSError, UnicodeDecodeError):
         return {"names": None, "nc": None, "split_paths": {}, "path": None}
     i = 0
@@ -58,27 +95,36 @@ def parse_data_yaml(path: str | Path) -> dict:
         i += 1
         if not raw.strip():
             continue
+        # Only parse top-level keys (ignore nested mappings like meta.path).
+        if raw != raw.lstrip():
+            continue
         if ":" not in raw:
             continue
         key, _, val = raw.partition(":")
         key, val = key.strip(), val.strip()
         if key == "names":
             if val.startswith("[") and val.endswith("]"):
-                names = [_unquote(v) for v in val[1:-1].split(",") if v.strip()]
+                names = [_unquote(v) for v in _split_inline(val[1:-1]) if v.strip()]
             elif val.startswith("{") and val.endswith("}"):
                 pairs = []
-                for piece in val[1:-1].split(","):
+                for piece in _split_inline(val[1:-1]):
                     if ":" not in piece:
                         continue
                     k, _, v = piece.partition(":")
                     if k.strip().isdigit() and v.strip():
                         pairs.append((int(k.strip()), _unquote(v)))
-                names = [v for _, v in sorted(pairs)]
+                names = _pairs_to_names(pairs)
             else:
                 items = []
                 dict_items = []
                 while i < len(lines):
-                    item = _strip_yaml_comment(lines[i]).strip()
+                    raw_item = _strip_yaml_comment(lines[i]).rstrip()
+                    item = raw_item.strip()
+                    if not item:
+                        i += 1
+                        continue
+                    if raw_item == raw_item.lstrip() and not item.startswith("- "):
+                        break
                     if item.startswith("- "):
                         items.append(_unquote(item[2:]))
                         i += 1
@@ -89,7 +135,7 @@ def parse_data_yaml(path: str | Path) -> dict:
                             i += 1
                         else:
                             break
-                names = [v for _, v in sorted(dict_items)] if dict_items else items
+                names = _pairs_to_names(dict_items) if dict_items else items
         elif key == "nc":
             try:
                 nc = int(val)
@@ -97,11 +143,16 @@ def parse_data_yaml(path: str | Path) -> dict:
                 pass
         elif key == "path" and val:
             path_base = _unquote(val)
-        elif key in ("train", "val", "test", "validation") and val:
-            split_paths["val" if key == "validation" else key] = _unquote(val)
+        elif key in ("train", "val", "test", "validation", "training") and val:
+            canonical = "val" if key == "validation" else ("train" if key == "training" else key)
+            split_paths[canonical] = _unquote(val)
     if not names:
         names = None
     return {"names": names, "nc": nc, "split_paths": split_paths, "path": path_base}
+
+
+IMAGE_EXTENSIONS_SAFE = IMAGE_EXTENSIONS
+MAX_LABEL_BYTES = 10 * 1024 * 1024  # 10 MB cap per annotation file
 
 
 def _is_within(path: Path, root_resolved: Path) -> bool:
@@ -111,6 +162,30 @@ def _is_within(path: Path, root_resolved: Path) -> bool:
     except (OSError, ValueError):
         return False
     return True
+
+
+def read_safe_text(
+    path: Path,
+    *,
+    root_resolved: Path | None = None,
+    max_bytes: int = MAX_LABEL_BYTES,
+) -> str:
+    """Read UTF-8 text safely with optional containment and size cap."""
+    p = Path(path)
+    if root_resolved is not None and not _is_within(p, root_resolved):
+        raise PermissionError(f"path resolves outside root: {p}")
+    size = p.stat().st_size
+    if size > max_bytes:
+        raise ValueError(f"text file exceeds {max_bytes} bytes: {p}")
+    return p.read_text(encoding="utf-8-sig")
+
+
+def _csv_safe(value: object) -> str:
+    """Neutralize spreadsheet formula injection in CSV cells."""
+    text = str(value)
+    if text and text[0] in ("=", "+", "-", "@", "\t", "\r"):
+        return "'" + text
+    return text
 
 
 def detect_layout(root: str | Path, allow_external_splits: bool = False) -> dict:
@@ -179,7 +254,9 @@ def detect_layout(root: str | Path, allow_external_splits: bool = False) -> dict
                 candidates.append(yaml_path.parent / p)
             for cand in candidates:
                 cand = Path(os.path.normpath(cand))
-                if cand.is_dir() and _accept(split, cand):
+                if not _accept(split, cand):
+                    continue
+                if cand.is_dir():
                     split_paths[split] = cand
                     break
     images_dir = root / "images"
@@ -198,15 +275,15 @@ def detect_layout(root: str | Path, allow_external_splits: bool = False) -> dict
         cand = None
         if idir.parent.name == "images":
             cand = idir.parent.parent / "labels" / split
-        if cand is not None and cand.is_dir() and _accept(split, cand):
+        if cand is not None and _accept(split, cand) and cand.is_dir():
             label_dirs[split] = cand
         else:
             root_labels = root / "labels" / split
             label_dirs[split] = (
                 root_labels
-                if root_labels.is_dir()
-                and root_labels != cand
+                if root_labels != cand
                 and _accept(split, root_labels)
+                and root_labels.is_dir()
                 else None
             )
     return {"mode": "yolo", "image_dirs": image_dirs, "label_dirs": label_dirs,
@@ -223,14 +300,57 @@ def _rel_or_str(path: Path, root: Path) -> str:
 
 
 def _yolo_label_for(image_path: Path, split: str, layout: dict) -> Path:
-    """Label file for an image in YOLO mode (labels tree, else alongside)."""
+    """Label file for an image in YOLO mode (preserving nested subdirs)."""
     label_dir = layout["label_dirs"].get(split)
     if label_dir is not None:
+        idir = layout["image_dirs"].get(split)
+        if idir is not None:
+            try:
+                rel = image_path.relative_to(idir)
+                return label_dir / rel.with_suffix(".txt")
+            except ValueError:
+                pass
         return label_dir / (image_path.stem + ".txt")
     return image_path.with_suffix(".txt")
 
 
-def _classes_from_label(label_path: Path | None, names: list[str] | None) -> tuple[tuple, str]:
+def parse_yolo_line(line: str) -> tuple[int, list[float], str] | None:
+    """Parse one Ultralytics YOLO annotation row (detect, seg, or OBB).
+
+    Returns ``(class_id, coords, fmt)`` where ``fmt`` is:
+    - ``"detect"``: 5 tokens (``cls xc yc w h``)
+    - ``"obb"``:    9 tokens (``cls x1 y1 x2 y2 x3 y3 x4 y4``)
+    - ``"seg"``:    >= 7 odd tokens (``cls x1 y1 x2 y2 x3 y3 ...``)
+
+    All coordinates must be finite floats in ``[0.0, 1.0]`` and ``class_id >= 0``.
+    Returns ``None`` if the row is malformed.
+    """
+    parts = line.split()
+    n = len(parts)
+    if n == 5:
+        fmt = "detect"
+    elif n == 9:
+        fmt = "obb"
+    elif n >= 7 and (n - 1) % 2 == 0:
+        fmt = "seg"
+    else:
+        return None
+    try:
+        cls = int(parts[0])
+        coords = [float(v) for v in parts[1:]]
+    except ValueError:
+        return None
+    if cls < 0 or not all(math.isfinite(c) and 0.0 <= c <= 1.0 for c in coords):
+        return None
+    return cls, coords, fmt
+
+
+def _classes_from_label(
+    label_path: Path | None,
+    names: list[str] | None,
+    *,
+    root_resolved: Path | None = None,
+) -> tuple[tuple, str]:
     """Class ids + display label parsed from a YOLO ``.txt`` file.
 
     Returns ``(classes, display)`` where ``classes`` is the sorted
@@ -243,16 +363,13 @@ def _classes_from_label(label_path: Path | None, names: list[str] | None) -> tup
         return (), ""
     ids: set[int] = set()
     try:
-        lines = Path(label_path).read_text(encoding="utf-8").splitlines()
-    except (OSError, UnicodeDecodeError):
+        lines = read_safe_text(Path(label_path), root_resolved=root_resolved).splitlines()
+    except (OSError, UnicodeDecodeError, PermissionError, ValueError):
         return (), ""
     for ln in lines:
-        parts = ln.split()
-        if len(parts) == 5:
-            try:
-                ids.add(int(parts[0]))
-            except ValueError:
-                pass
+        parsed = parse_yolo_line(ln)
+        if parsed is not None:
+            ids.add(parsed[0])
     if not ids:
         return (), ""
     classes = tuple(sorted(ids))
@@ -282,10 +399,16 @@ def discover(
     the scan -- or, in apply mode, into quarantine.
     """
     root = Path(root)
+    if not root.exists():
+        raise FileNotFoundError(f"Dataset root does not exist: {root}")
+    if not root.is_dir():
+        raise NotADirectoryError(f"Dataset root is not a directory: {root}")
     root_resolved = root.resolve()
+    unique_splits = list(dict.fromkeys(splits))
     layout = detect_layout(root, allow_external_splits=allow_external_splits)
     records: list[dict] = []
     missing: list[str] = []
+    seen_paths: set[Path] = set()
 
     def _inside(path: Path) -> bool:
         if allow_external_splits or _is_within(path, root_resolved):
@@ -295,17 +418,44 @@ def discover(
             "Pass --allow-external-splits to include it."
         )
         return False
+
+    def _safe_label(lp: Path | None) -> Path | None:
+        if lp is None:
+            return None
+        if not allow_external_splits and (lp.exists() or lp.is_symlink()):
+            if not _is_within(lp, root_resolved):
+                layout["warnings"].append(
+                    f"label outside the dataset root skipped: {lp}. "
+                    "Pass --allow-external-splits to include it."
+                )
+                return None
+        return lp
+
+    def _claim(path: Path) -> bool:
+        try:
+            key = path.resolve()
+        except OSError:
+            return False
+        if key in seen_paths:
+            return False
+        seen_paths.add(key)
+        return True
+
     if layout["mode"] == "yolo":
-        for split in splits:
+        for split in unique_splits:
             idir = layout["image_dirs"].get(split)
             if idir is None or not idir.is_dir():
                 missing.append(split)
                 continue
             for path in sorted(idir.rglob("*")):
                 if path.is_file() and path.suffix.lower() in IMAGE_EXTENSIONS \
-                        and _inside(path):
-                    label_path = _yolo_label_for(path, split, layout)
-                    classes, display = _classes_from_label(label_path, layout["names"])
+                        and _inside(path) and _claim(path):
+                    label_path = _safe_label(_yolo_label_for(path, split, layout))
+                    classes, display = _classes_from_label(
+                        label_path,
+                        layout["names"],
+                        root_resolved=None if allow_external_splits else root_resolved,
+                    )
                     records.append(
                         {
                             "path": path,
@@ -317,14 +467,14 @@ def discover(
                         }
                     )
         return records, missing, layout
-    for split in splits:
+    for split in unique_splits:
         split_dir = root / split
         if not split_dir.is_dir() or not _inside(split_dir):
             missing.append(split)
             continue
         for path in sorted(split_dir.rglob("*")):
             if path.is_file() and path.suffix.lower() in IMAGE_EXTENSIONS \
-                    and _inside(path):
+                    and _inside(path) and _claim(path):
                 if path.parent == split_dir:
                     label = ""
                 else:
@@ -335,7 +485,7 @@ def discover(
                         "split": split,
                         "label": label,
                         "classes": (label,) if label else (),
-                        "label_path": path.with_suffix(".txt"),
+                        "label_path": _safe_label(path.with_suffix(".txt")),
                         "rel": _rel_or_str(path, root),
                     }
                 )
@@ -405,9 +555,15 @@ def move_to_quarantine(
             except ValueError:
                 label_dest = dest.with_suffix(".txt")
             label_dest = _unique_dest(label_dest, label_src)
-            label_dest.parent.mkdir(parents=True, exist_ok=True)
-            shutil.move(str(label_src), str(label_dest))
-            moved.append({"from": str(label_src), "to": str(label_dest)})
+            try:
+                label_dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.move(str(label_src), str(label_dest))
+                moved.append({"from": str(label_src), "to": str(label_dest)})
+            except Exception:
+                # Roll back the image move so image/label stay consistent.
+                if dest.exists() and not image_path.exists():
+                    shutil.move(str(dest), str(image_path))
+                raise
     return {"image": str(image_path), "quarantined_to": str(dest), "moved": moved}
 
 
@@ -434,11 +590,31 @@ def _unique_dest(dest: Path, source: Path) -> Path:
 
 
 def write_manifest(quarantine_dir: str | Path, entries: list[dict]) -> Path:
-    """Write ``manifest.json`` listing every quarantined file."""
+    """Atomically append/write ``manifest.json`` preserving prior quarantine history."""
+    import os
+    import tempfile
+
     quarantine_dir = Path(quarantine_dir)
     quarantine_dir.mkdir(parents=True, exist_ok=True)
     out = quarantine_dir / "manifest.json"
-    out.write_text(json.dumps(entries, indent=2, ensure_ascii=False), encoding="utf-8")
+    existing: list[dict] = []
+    if out.is_file():
+        try:
+            loaded = json.loads(out.read_text(encoding="utf-8"))
+            if isinstance(loaded, list):
+                existing = loaded
+        except (OSError, json.JSONDecodeError):
+            existing = []
+    merged = existing + list(entries)
+    payload = json.dumps(merged, indent=2, ensure_ascii=False)
+    fd, tmp_name = tempfile.mkstemp(dir=str(quarantine_dir), prefix=".manifest_", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(payload)
+        os.replace(tmp_name, out)
+    except Exception:
+        Path(tmp_name).unlink(missing_ok=True)
+        raise
     return out
 
 
@@ -457,11 +633,11 @@ def write_conflict_report(report_dir: str | Path, conflicts: list[dict]) -> Path
         for c in conflicts:
             w.writerow(
                 [
-                    c["group_id"],
-                    c["method"],
-                    ";".join(sorted(c["labels"])),
-                    ";".join(sorted(c["splits"])),
-                    ";".join(c["files"]),
+                    _csv_safe(c["group_id"]),
+                    _csv_safe(c["method"]),
+                    _csv_safe(";".join(sorted(c["labels"]))),
+                    _csv_safe(";".join(sorted(c["splits"]))),
+                    _csv_safe(";".join(c["files"])),
                 ]
             )
     return out
@@ -518,28 +694,42 @@ def sync_coco(coco_path: str | Path, removed_image_paths: list[str | Path], outp
     being deleted on a guess. The original file is never
     overwritten: the cleaned copy goes to ``output_path``.
     """
-    coco = json.loads(Path(coco_path).read_text(encoding="utf-8"))
+    src_path = Path(coco_path)
+    dst_path = Path(output_path)
+    if src_path.resolve() == dst_path.resolve():
+        raise ValueError("COCO output_path must be different from coco_path (original file is never overwritten)")
+    coco = json.loads(src_path.read_text(encoding="utf-8-sig"))
     images = coco.get("images", [])
     basename_counts: dict[str, int] = {}
+    has_dir_for_name: set[str] = set()
     for im in images:
-        basename_counts[Path(im.get("file_name") or "").name] = (
-            basename_counts.get(Path(im.get("file_name") or "").name, 0) + 1
-        )
-    removed = [Path(p) for p in removed_image_paths]
+        fn = im.get("file_name") or ""
+        fp = Path(fn)
+        name = fp.name
+        basename_counts[name] = basename_counts.get(name, 0) + 1
+        if len(fp.parts) > 1:
+            has_dir_for_name.add(name)
+
+    removed_by_name: dict[str, list[Path]] = {}
+    for p in removed_image_paths:
+        rp = Path(p)
+        removed_by_name.setdefault(rp.name, []).append(rp)
+
     warnings: list[str] = []
-    for r in removed:
-        if basename_counts.get(r.name, 0) > 1 and not any(
-            len(Path(im.get("file_name") or "").parts) > 1
-            and Path(im.get("file_name") or "").name == r.name
-            for im in images
-        ):
+    for name in removed_by_name:
+        if basename_counts.get(name, 0) > 1 and name not in has_dir_for_name:
             warnings.append(
-                f"basename {r.name!r} matches {basename_counts[r.name]} COCO images "
+                f"basename {name!r} matches {basename_counts[name]} COCO images "
                 "with no directory information; kept (ambiguous)"
             )
+
     drop_ids = set()
     for im in images:
-        if any(_coco_matches(im.get("file_name") or "", r, basename_counts) for r in removed):
+        fn = im.get("file_name") or ""
+        candidates = removed_by_name.get(Path(fn).name)
+        if not candidates:
+            continue
+        if any(_coco_matches(fn, r, basename_counts) for r in candidates):
             drop_ids.add(im["id"])
     kept_images = [im for im in images if im["id"] not in drop_ids]
     kept_ids = {im["id"] for im in kept_images}

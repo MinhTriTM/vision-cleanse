@@ -55,6 +55,11 @@ def build_parser() -> argparse.ArgumentParser:
                         "(requires: pip install vision-cleanse[charts])")
     p.add_argument("--charts-dir", default=None,
                    help="Charts directory (default: <report-dir>/charts)")
+    p.add_argument("--fail-on-issues", action="store_true",
+                   help="Exit with code 1 for CI gates if dataset has health errors/warnings, "
+                        "label conflicts, or unreadable images")
+    p.add_argument("--cache", default=None,
+                   help="Path to SQLite incremental feature cache file (skips re-hashing unchanged files)")
     return p
 
 
@@ -90,7 +95,11 @@ def main(argv: list[str] | None = None) -> int:
             yolo=True if args.yolo else None,
             charts_dir=charts_dir,
             allow_external_splits=args.allow_external_splits,
+            cache_path=args.cache,
         )
+    except (FileNotFoundError, NotADirectoryError, ValueError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 2
     except Exception as exc:
         from .charts import ChartsUnavailableError
 
@@ -147,6 +156,12 @@ def main(argv: list[str] | None = None) -> int:
                   f"{f['path']}{detail}")
         if len(health["findings"]) > 50:
             print(f"  ... +{len(health['findings']) - 50} more (see report.json)")
+    if args.fail_on_issues and (
+        not health["clean"]
+        or report["label_conflicts"] > 0
+        or len(report["images_unreadable"]) > 0
+    ):
+        return 1
     return 0
 
 

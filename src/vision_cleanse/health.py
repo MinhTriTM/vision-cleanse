@@ -24,6 +24,7 @@ import numpy as np
 from PIL import Image
 
 from .extractors import IMAGE_EXTENSIONS
+from .utils import _is_within, parse_yolo_line, read_safe_text
 
 
 def _size(path: Path) -> int:
@@ -69,11 +70,13 @@ def run_health_checks(
     min_size: int = 32,
     yolo: bool | None = None,
     layout: dict | None = None,
+    allow_external_splits: bool = False,
 ) -> dict:
     """Run all health checks. ``records`` are discover() dicts, some
     carrying extracted features (usable ones have ``md5``);
     ``resolved_groups`` are core.resolve_group() outputs."""
     root = Path(root)
+    root_resolved = None if allow_external_splits else root.resolve()
     findings: list[dict] = []
 
     def add(check: str, severity: str, path, detail: str = "") -> None:
@@ -93,12 +96,7 @@ def run_health_checks(
             add("corrupt", "error", p)
     for rec in usable:
         p = Path(rec["path"])
-        try:
-            with Image.open(p) as im:
-                gray = np.asarray(im.convert("L"), dtype=np.float64)
-        except Exception:  # noqa: BLE001, S112 - already reported as corrupt upstream
-            continue
-        if float(gray.std()) < 1.0:
+        if rec.get("blank"):
             add("blank", "warning", p, "std<1.0 (solid color)")
         w, h = rec.get("width", 0), rec.get("height", 0)
         if w and h and max(w, h) < min_size:
@@ -131,15 +129,25 @@ def run_health_checks(
         diag_lines = 0
         diag_malformed = 0
         diag_empty = 0
+        diag_paired = 0
         diag_unknown_ids: set[int] = set()
         diag_unknown_files = 0
+        diag_formats: dict[str, int] = {"detect": 0, "seg": 0, "obb": 0}
+        max_bad_per_file = 20
         for lf in label_files:
+            if root_resolved is not None and not _is_within(lf, root_resolved):
+                add("invalid_label", "warning", lf, "label outside dataset root skipped")
+                continue
             if lf not in expected:
                 add("orphan_label", "warning", lf)
                 continue
+            diag_paired += 1
             try:
-                lines = lf.read_text(encoding="utf-8").splitlines()
-            except (OSError, UnicodeDecodeError):
+                lines = read_safe_text(lf, root_resolved=root_resolved).splitlines()
+            except ValueError:
+                add("invalid_label", "error", lf, "label file exceeds size limit")
+                continue
+            except (OSError, UnicodeDecodeError, PermissionError):
                 add("invalid_label", "error", lf, "unreadable as UTF-8")
                 continue
             content = [ln for ln in lines if ln.strip()]
@@ -149,25 +157,29 @@ def run_health_checks(
                 continue
             diag_lines += len(content)
             file_unknown: set[int] = set()
+            file_bad = 0
             for i, ln in enumerate(content, start=1):
-                parts = ln.split()
-                ok = len(parts) == 5
-                if ok:
-                    try:
-                        cls = int(parts[0])
-                        coords = [float(x) for x in parts[1:]]
-                        ok = cls >= 0 and all(0.0 <= c <= 1.0 for c in coords)
-                    except ValueError:
-                        ok = False
+                parsed = parse_yolo_line(ln)
+                ok = parsed is not None
+                cls = parsed[0] if parsed is not None else -1
                 if not ok:
-                    add("invalid_label", "error", lf, f"line {i}: {ln.strip()[:60]}")
+                    file_bad += 1
                     diag_malformed += 1
-                elif names is not None and cls >= len(names):
-                    # Valid 5-column row, but the class id has no name
-                    # in data.yaml: a dialect mismatch (e.g. a dataset
-                    # whose .txt ids run past the names list), not a
-                    # corrupt line. Warn once per file, not per line.
-                    file_unknown.add(cls)
+                    if file_bad <= max_bad_per_file:
+                        add("invalid_label", "error", lf, f"line {i}: {ln.strip()[:60]}")
+                else:
+                    diag_formats[parsed[2]] = diag_formats.get(parsed[2], 0) + 1
+                    if names is not None and cls >= len(names):
+                        # Valid YOLO detect/seg/obb row, but class id has no name
+                        # in data.yaml: warn once per file, not per line.
+                        file_unknown.add(cls)
+            if file_bad > max_bad_per_file:
+                add(
+                    "invalid_label",
+                    "error",
+                    lf,
+                    f"... +{file_bad - max_bad_per_file} more malformed lines",
+                )
             if file_unknown:
                 diag_unknown_ids.update(file_unknown)
                 diag_unknown_files += 1
@@ -180,14 +192,16 @@ def run_health_checks(
                 )
         diag = {
             "label_files": len(label_files),
+            "paired_label_files": diag_paired,
             "lines_scanned": diag_lines,
             "malformed_lines": diag_malformed,
             "empty_label_files": diag_empty,
-            "empty_label_rate": (diag_empty / len(label_files))
-            if label_files
+            "empty_label_rate": (diag_empty / diag_paired)
+            if diag_paired
             else None,
             "unknown_class_ids": sorted(diag_unknown_ids),
             "unknown_class_files": diag_unknown_files,
+            "formats": diag_formats,
         }
 
     # --- Name collisions across splits/classes ---

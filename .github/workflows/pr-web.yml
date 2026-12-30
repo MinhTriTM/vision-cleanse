@@ -1,0 +1,87 @@
+name: PR Web CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-web-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pr-guardrails:
+    name: Security & Repo Guardrails
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Block tracked DB and secret files
+        run: |
+          BAD_FILES=$(git ls-files | grep -E '\.(db|sqlite|sqlite3|env)$' || true)
+          if [ -n "$BAD_FILES" ]; then
+            echo "ERROR: Forbidden database/secret files tracked in git:"
+            echo "$BAD_FILES"
+            exit 1
+          fi
+          echo "OK: No database or .env files tracked."
+      - name: Check PostgreSQL schema transaction guard
+        run: |
+          if [ -f web/backend/schema_postgres.sql ]; then
+            grep -q "^BEGIN;" web/backend/schema_postgres.sql
+            grep -q "^COMMIT;" web/backend/schema_postgres.sql
+            echo "OK: schema_postgres.sql is wrapped in BEGIN..COMMIT."
+          fi
+
+  web-backend:
+    name: FastAPI Backend & SQLite Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install backend dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e . -r web/backend/requirements.txt
+      - name: Verify SQLite schemas initialize cleanly
+        run: |
+          python -c "
+          import tempfile
+          from pathlib import Path
+          from web.backend.infrastructure.sqlite_profile_repo import SqliteProfileRepository
+          with tempfile.TemporaryDirectory() as td:
+              SqliteProfileRepository(Path(td) / 'ci_check.db')
+          print('OK: All 5 SQLite schema_*.sql files initialized cleanly.')
+          "
+      - name: Run backend unit tests
+        run: python -m unittest discover -s web/backend/tests -v
+
+  web-frontend:
+    name: React / TypeScript Build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Install dependencies
+        run: npm ci
+      - name: Type check and production build
+        run: npm run build
+      - name: Upload built web artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-dist
+          path: web/dist
+          retention-days: 7
