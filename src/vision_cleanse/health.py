@@ -24,7 +24,7 @@ import numpy as np
 from PIL import Image
 
 from .extractors import IMAGE_EXTENSIONS
-from .utils import _is_within, read_safe_text
+from .utils import _is_within, parse_yolo_line, read_safe_text
 
 
 def _size(path: Path) -> int:
@@ -132,6 +132,7 @@ def run_health_checks(
         diag_paired = 0
         diag_unknown_ids: set[int] = set()
         diag_unknown_files = 0
+        diag_formats: dict[str, int] = {"detect": 0, "seg": 0, "obb": 0}
         max_bad_per_file = 20
         for lf in label_files:
             if root_resolved is not None and not _is_within(lf, root_resolved):
@@ -158,26 +159,20 @@ def run_health_checks(
             file_unknown: set[int] = set()
             file_bad = 0
             for i, ln in enumerate(content, start=1):
-                parts = ln.split()
-                ok = len(parts) == 5
-                if ok:
-                    try:
-                        cls = int(parts[0])
-                        coords = [float(x) for x in parts[1:]]
-                        ok = cls >= 0 and all(0.0 <= c <= 1.0 for c in coords)
-                    except ValueError:
-                        ok = False
+                parsed = parse_yolo_line(ln)
+                ok = parsed is not None
+                cls = parsed[0] if parsed is not None else -1
                 if not ok:
                     file_bad += 1
                     diag_malformed += 1
                     if file_bad <= max_bad_per_file:
                         add("invalid_label", "error", lf, f"line {i}: {ln.strip()[:60]}")
-                elif names is not None and cls >= len(names):
-                    # Valid 5-column row, but the class id has no name
-                    # in data.yaml: a dialect mismatch (e.g. a dataset
-                    # whose .txt ids run past the names list), not a
-                    # corrupt line. Warn once per file, not per line.
-                    file_unknown.add(cls)
+                else:
+                    diag_formats[parsed[2]] = diag_formats.get(parsed[2], 0) + 1
+                    if names is not None and cls >= len(names):
+                        # Valid YOLO detect/seg/obb row, but class id has no name
+                        # in data.yaml: warn once per file, not per line.
+                        file_unknown.add(cls)
             if file_bad > max_bad_per_file:
                 add(
                     "invalid_label",
@@ -206,6 +201,7 @@ def run_health_checks(
             else None,
             "unknown_class_ids": sorted(diag_unknown_ids),
             "unknown_class_files": diag_unknown_files,
+            "formats": diag_formats,
         }
 
     # --- Name collisions across splits/classes ---

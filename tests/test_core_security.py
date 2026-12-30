@@ -292,6 +292,89 @@ class TestCoreSecurityAndValidation(unittest.TestCase):
         )
         self.assertEqual(rep["to_quarantine"], 1)
 
+    def test_yolo_seg_obb_detect_and_invalid_rows(self):
+        from vision_cleanse.utils import MAX_LABEL_BYTES, parse_yolo_line, read_safe_text
+        from vision_cleanse.charts import _load_boxes
+
+        self.assertEqual(parse_yolo_line("0 0.5 0.5 0.2 0.3")[2], "detect")
+        self.assertEqual(
+            parse_yolo_line("1 0.1 0.2 0.4 0.2 0.4 0.6 0.1 0.6")[2],
+            "obb",
+        )
+        self.assertEqual(
+            parse_yolo_line("2 0.1 0.1 0.5 0.1 0.6 0.4 0.4 0.8 0.1 0.6")[2],
+            "seg",
+        )
+        self.assertIsNone(parse_yolo_line("0 0.1 0.2 0.3 0.4 0.5"))  # 6 tokens invalid
+        self.assertIsNone(parse_yolo_line("0 nan 0.5 0.2 0.2"))
+        self.assertIsNone(parse_yolo_line("0 0.5 1.2 0.2 0.2"))
+        self.assertIsNone(parse_yolo_line("-1 0.5 0.5 0.2 0.2"))
+
+        lbl = self.root / "labels" / "train" / "a.txt"
+        lbl.write_text(
+            "0 0.5 0.5 0.2 0.3\n"
+            "1 0.1 0.2 0.5 0.2 0.5 0.6 0.1 0.6\n"
+            "2 0.2 0.1 0.4 0.1 0.6 0.3 0.4 0.5 0.2 0.5\n",
+            encoding="utf-8",
+        )
+        rep = clean(self.root, splits=("train",), dry_run=True, report_dir=None)
+        diag = rep["health"]["label_diagnostics"]
+        self.assertEqual(diag["malformed_lines"], 0)
+        self.assertEqual(diag["formats"], {"detect": 1, "seg": 1, "obb": 1})
+
+        boxes = _load_boxes([{"split": "train", "path": self.root / "images" / "train" / "a.jpg", "label_path": lbl}])
+        self.assertEqual(len(boxes), 3)
+        # OBB bounding box derived from (0.1..0.5, 0.2..0.6)
+        self.assertAlmostEqual(boxes[1]["x"], 0.3)
+        self.assertAlmostEqual(boxes[1]["y"], 0.4)
+        self.assertAlmostEqual(boxes[1]["w"], 0.4)
+        self.assertAlmostEqual(boxes[1]["h"], 0.4)
+
+        # Oversized label rejected via MAX_LABEL_BYTES
+        huge = self.tmp / "huge.txt"
+        huge.write_bytes(b"a" * (MAX_LABEL_BYTES + 1))
+        with self.assertRaises(ValueError):
+            read_safe_text(huge)
+
+    def test_html_report_full_i18n_and_charts_svg_margins(self):
+        from vision_cleanse.charts import _bar_svg, _donut_svg, _stacked_svg
+        from vision_cleanse.html_report import write_html_report
+
+        base_rep = {
+            "images_found": 4,
+            "groups_exact": 1,
+            "groups_near": 0,
+            "to_quarantine": 1,
+            "label_conflicts": 0,
+            "groups": [{"group_id": 0, "method": "exact", "kept": [str(self.root / "images" / "train" / "a.jpg")], "removed": [], "conflict": False}],
+            "removals": [],
+            "health": {"counts": {"errors": 0, "warnings": 0}, "findings": [], "label_diagnostics": {"label_files": 1, "lines_scanned": 3, "malformed_lines": 0, "empty_label_files": 0, "empty_label_rate": 0.0, "unknown_class_ids": [], "formats": {"detect": 1, "seg": 1, "obb": 1}}},
+        }
+        en_html = write_html_report(self.tmp / "rep_en", {**base_rep, "lang": "en"}, []).read_text(encoding="utf-8")
+        zh_html = write_html_report(self.tmp / "rep_zh", {**base_rep, "lang": "zh"}, []).read_text(encoding="utf-8")
+        self.assertIn("duplicate group review", en_html)
+        self.assertIn("Images scanned", en_html)
+        self.assertIn("Conflicts only", en_html)
+        self.assertIn("seg=1", en_html)
+        self.assertNotIn("Ảnh đã quét", en_html)
+        self.assertIn("重复组审核报告", zh_html)
+        self.assertIn("已扫描图片", zh_html)
+        self.assertNotIn("Images scanned", zh_html)
+
+        # SVG bar & stacked charts use left y-axis gutter so tick text doesn't collide with bars
+        bar_svg = _bar_svg(["train", "val"], [10, 5], ["#4f46e5", "#06b6d4"])
+        self.assertIn('x1="84"', bar_svg)
+        self.assertIn('text-anchor="end"', bar_svg)
+        stk_svg = _stacked_svg(["c0", "c1"], [("train", "#4f46e5", [3, 4])])
+        self.assertIn('x1="84"', stk_svg)
+
+        # Donut legend scales cleanly for 7 slices without clipping below SVG height=500
+        donut_svg = _donut_svg([f"class_{i}" for i in range(7)], [10] * 7, ["#4f46e5"] * 7, 70, "boxes")
+        import re
+        ys = [float(m) for m in re.findall(r'<rect x="610" y="([\d.]+)"', donut_svg)]
+        self.assertEqual(len(ys), 7)
+        self.assertLess(max(ys), 475.0)
+
 
 if __name__ == "__main__":
     unittest.main()

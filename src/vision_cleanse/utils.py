@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import hashlib
 import json
+import math
 import shutil
 from pathlib import Path
 
@@ -313,6 +314,37 @@ def _yolo_label_for(image_path: Path, split: str, layout: dict) -> Path:
     return image_path.with_suffix(".txt")
 
 
+def parse_yolo_line(line: str) -> tuple[int, list[float], str] | None:
+    """Parse one Ultralytics YOLO annotation row (detect, seg, or OBB).
+
+    Returns ``(class_id, coords, fmt)`` where ``fmt`` is:
+    - ``"detect"``: 5 tokens (``cls xc yc w h``)
+    - ``"obb"``:    9 tokens (``cls x1 y1 x2 y2 x3 y3 x4 y4``)
+    - ``"seg"``:    >= 7 odd tokens (``cls x1 y1 x2 y2 x3 y3 ...``)
+
+    All coordinates must be finite floats in ``[0.0, 1.0]`` and ``class_id >= 0``.
+    Returns ``None`` if the row is malformed.
+    """
+    parts = line.split()
+    n = len(parts)
+    if n == 5:
+        fmt = "detect"
+    elif n == 9:
+        fmt = "obb"
+    elif n >= 7 and (n - 1) % 2 == 0:
+        fmt = "seg"
+    else:
+        return None
+    try:
+        cls = int(parts[0])
+        coords = [float(v) for v in parts[1:]]
+    except ValueError:
+        return None
+    if cls < 0 or not all(math.isfinite(c) and 0.0 <= c <= 1.0 for c in coords):
+        return None
+    return cls, coords, fmt
+
+
 def _classes_from_label(
     label_path: Path | None,
     names: list[str] | None,
@@ -335,12 +367,9 @@ def _classes_from_label(
     except (OSError, UnicodeDecodeError, PermissionError, ValueError):
         return (), ""
     for ln in lines:
-        parts = ln.split()
-        if len(parts) == 5:
-            try:
-                ids.add(int(parts[0]))
-            except ValueError:
-                pass
+        parsed = parse_yolo_line(ln)
+        if parsed is not None:
+            ids.add(parsed[0])
     if not ids:
         return (), ""
     classes = tuple(sorted(ids))

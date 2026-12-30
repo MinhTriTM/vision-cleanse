@@ -199,21 +199,22 @@ def _render(outdir: Path, name: str, title: str, subtitle: str,
 # --- SVG chart builders (all pure functions of the data) ---------------
 
 def _bar_svg(labels, values, colors) -> str:
-    """Vertical bars, 1360x500, baseline y=430, plot top y=60."""
-    width, base, top = 1360, 430, 60
+    """Vertical bars, 1360x500, left y-axis gutter, baseline y=430, plot top y=74."""
+    width, left, right, base, top = 1360, 84, 24, 430, 74
+    plot_w = width - left - right
     plot_h = base - top
     ticks, nice = _count_ticks(max(values) if values else 0)
     parts = [f'<svg viewBox="0 0 {width} 500" width="{width}" height="500">']
     for tick in ticks:
         y = base - tick / nice * plot_h
-        parts.append(f'<line x1="0" y1="{y:.1f}" x2="{width}" y2="{y:.1f}" '
+        parts.append(f'<line x1="{left}" y1="{y:.1f}" x2="{width - right}" y2="{y:.1f}" '
                      f'stroke="{GRID}" stroke-width="2"/>')
-        parts.append(f'<text x="0" y="{y - 12:.1f}" font-size="26" '
-                     f'fill="{GREY}">{tick}</text>')
-    parts.append(f'<line x1="0" y1="{base}" x2="{width}" y2="{base}" '
+        parts.append(f'<text x="{left - 14}" y="{y + 9:.1f}" text-anchor="end" '
+                     f'font-size="24" fill="{GREY}">{tick}</text>')
+    parts.append(f'<line x1="{left}" y1="{base}" x2="{width - right}" y2="{base}" '
                  f'stroke="{GREY}" stroke-width="3"/>')
     n = len(labels)
-    slot = width / max(1, n)
+    slot = plot_w / max(1, n)
     bar_w = min(220.0, slot * 0.62)
     rx = min(18.0, max(2.0, bar_w * 0.18))
     lab_font = 30 if n <= 8 else (22 if n <= 16 else 18)
@@ -222,9 +223,9 @@ def _bar_svg(labels, values, colors) -> str:
     max_len = max((len(str(label)) for label in labels), default=0)
     while lab_font > 15 and max_len * lab_font * 0.58 > slot:
         lab_font -= 1
-    val_font = 38 if n <= 8 else 28
+    val_font = 36 if n <= 8 else 26
     for i, (label, value) in enumerate(zip(labels, values)):
-        cx = slot * i + slot / 2
+        cx = left + slot * i + slot / 2
         x = cx - bar_w / 2
         height = value / nice * plot_h if nice else 0
         if 0 < value and height < 6:
@@ -238,7 +239,7 @@ def _bar_svg(labels, values, colors) -> str:
         parts.append(f'<text x="{cx:.1f}" y="{label_y:.1f}" text-anchor="middle" '
                      f'font-size="{val_font}" font-weight="700" '
                      f'fill="{INK}">{value}</text>')
-        parts.append(f'<text x="{cx:.1f}" y="482" text-anchor="middle" '
+        parts.append(f'<text x="{cx:.1f}" y="480" text-anchor="middle" '
                      f'font-size="{lab_font}" fill="{GREY}">'
                      f'{_esc(_short(label))}</text>')
     parts.append("</svg>")
@@ -305,44 +306,51 @@ def _donut_svg(labels, values, colors, center_value, center_word) -> str:
                  f'font-weight="700" fill="{INK}">{center_value}</text>')
     parts.append(f'<text x="330" y="292" text-anchor="middle" font-size="28" '
                  f'fill="{GREY}">{_esc(center_word)}</text>')
+    n_leg = max(1, len(labels))
+    row_step = min(92.0, max(44.0, 380.0 / n_leg))
+    block_h = (n_leg - 1) * row_step + 34.0
+    start_y = max(32.0, (500.0 - block_h) / 2.0)
+    leg_font = 32 if n_leg <= 4 else (26 if n_leg <= 6 else 22)
+    box_sz = 34 if n_leg <= 4 else 26
     for i, (label, value) in enumerate(zip(labels, values)):
-        y = 150 + i * 92
+        y = start_y + i * row_step
         pct = 100.0 * value / total if total else 0.0
-        parts.append(f'<rect x="620" y="{y}" width="34" height="34" rx="9" '
+        parts.append(f'<rect x="610" y="{y:.1f}" width="{box_sz}" height="{box_sz}" rx="8" '
                      f'fill="{colors[i % len(colors)]}"/>')
-        parts.append(f'<text x="676" y="{y + 28}" font-size="32" fill="{INK}">'
-                     f'{_esc(label)} · {value} ({pct:.1f}%)</text>')
+        parts.append(f'<text x="{610 + box_sz + 20}" y="{y + box_sz - 5:.1f}" '
+                     f'font-size="{leg_font}" fill="{INK}">'
+                     f'{_esc(_short(label, 26))} · {value} ({pct:.1f}%)</text>')
     parts.append("</svg>")
     return "".join(parts)
 
 
 def _stacked_svg(categories, series) -> str:
-    """Stacked columns. ``series`` = [(label, colour, [values])]."""
-    width, base, top = 1360, 430, 60
+    """Stacked columns with left y-axis gutter. ``series`` = [(label, colour, [values])]."""
+    width, left, right, base, top = 1360, 84, 24, 430, 74
+    plot_w = width - left - right
     plot_h = base - top
     totals = [sum(s[2][i] for s in series) for i in range(len(categories))]
-    _, nice = _count_ticks(max(totals) if totals else 0)
+    ticks, nice = _count_ticks(max(totals) if totals else 0)
     parts = [f'<svg viewBox="0 0 {width} 500" width="{width}" height="500">']
-    ticks, _ = _count_ticks(max(totals) if totals else 0)
     for tick in ticks:
         y = base - tick / nice * plot_h
-        parts.append(f'<line x1="0" y1="{y:.1f}" x2="{width}" y2="{y:.1f}" '
+        parts.append(f'<line x1="{left}" y1="{y:.1f}" x2="{width - right}" y2="{y:.1f}" '
                      f'stroke="{GRID}" stroke-width="2"/>')
-        parts.append(f'<text x="0" y="{y - 12:.1f}" font-size="26" '
-                     f'fill="{GREY}">{tick}</text>')
-    parts.append(f'<line x1="0" y1="{base}" x2="{width}" y2="{base}" '
+        parts.append(f'<text x="{left - 14}" y="{y + 9:.1f}" text-anchor="end" '
+                     f'font-size="24" fill="{GREY}">{tick}</text>')
+    parts.append(f'<line x1="{left}" y1="{base}" x2="{width - right}" y2="{base}" '
                  f'stroke="{GREY}" stroke-width="3"/>')
     n = len(categories)
-    slot = width / max(1, n)
+    slot = plot_w / max(1, n)
     bar_w = min(220.0, slot * 0.62)
     rx = min(18.0, max(2.0, bar_w * 0.18))
     lab_font = 30 if n <= 8 else (22 if n <= 16 else 18)
     max_len = max((len(str(c)) for c in categories), default=0)
     while lab_font > 15 and max_len * lab_font * 0.58 > slot:
         lab_font -= 1
-    val_font = 38 if n <= 8 else 28
+    val_font = 36 if n <= 8 else 26
     for i, category in enumerate(categories):
-        cx = slot * i + slot / 2
+        cx = left + slot * i + slot / 2
         x = cx - bar_w / 2
         y_cur = float(base)
         for _label, color, values in series:
@@ -536,13 +544,13 @@ def classify_duplicate_groups(detail: list[dict]) -> dict:
 # --- Data loading (unchanged semantics from the previous version) ---
 
 def _load_boxes(records: list[dict]) -> list[dict]:
-    """Parse valid YOLO rows from each record's label file.
+    """Parse valid YOLO detect, segmentation, or OBB rows from each label file.
 
-    Returns one dict per box: ``{"split", "class", "x", "y", "w", "h",
-    "path"}``. Rows that are not ``<int> <float> x4`` inside [0, 1]
-    are skipped here (the health checks already flag them).
+    Returns one dict per axis-aligned bounding box: ``{"split", "class",
+    "x", "y", "w", "h", "path"}``. Polygon (``seg``) and oriented box
+    (``obb``) rows are converted via min/max vertex extents.
     """
-    from .utils import read_safe_text
+    from .utils import parse_yolo_line, read_safe_text
 
     boxes = []
     for rec in records:
@@ -554,16 +562,21 @@ def _load_boxes(records: list[dict]) -> list[dict]:
         except (OSError, UnicodeDecodeError, PermissionError, ValueError):
             continue
         for ln in lines:
-            parts = ln.split()
-            if len(parts) != 5:
+            parsed = parse_yolo_line(ln)
+            if parsed is None:
                 continue
-            try:
-                cls = int(parts[0])
-                x, y, w, h = (float(v) for v in parts[1:])
-            except ValueError:
-                continue
-            if cls < 0 or not all(0.0 <= c <= 1.0 for c in (x, y, w, h)):
-                continue
+            cls, coords, fmt = parsed
+            if fmt == "detect":
+                x, y, w, h = coords
+            else:
+                xs = coords[0::2]
+                ys = coords[1::2]
+                x0, x1 = min(xs), max(xs)
+                y0, y1 = min(ys), max(ys)
+                x = (x0 + x1) / 2.0
+                y = (y0 + y1) / 2.0
+                w = x1 - x0
+                h = y1 - y0
             boxes.append(
                 {"split": rec["split"], "class": cls, "x": x, "y": y,
                  "w": w, "h": h, "path": str(rec["path"])}
